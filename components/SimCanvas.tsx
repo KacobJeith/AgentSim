@@ -41,6 +41,11 @@ export function SimCanvas({
     let raf = 0;
     let W = 0,
       H = 0;
+    // Per-route displayed progress, eased toward the authoritative target so
+    // reconciliation never snaps. Keyed by route index; persists across frames.
+    const disp = new Map<number, number>();
+    let lastFrame = performance.now();
+    const SMOOTH_TAU = 0.09; // seconds; lower = snappier, higher = softer
 
     const resize = () => {
       const r = canvas.parentElement!.getBoundingClientRect();
@@ -63,6 +68,12 @@ export function SimCanvas({
         return;
       }
       const now = performance.now();
+      // Frame-rate-independent smoothing factor for easing display→target.
+      const frameDt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
+      lastFrame = now;
+      const ease = 1 - Math.exp(-frameDt / SMOOTH_TAU);
+      // Seconds since the latest snapshot — used to extrapolate cars to *now*
+      // at the same velocity the server integrates (progress += eff*speedMul*dt).
       const elapsed = Math.min(2, (now - sr!.at) / 1000);
       const laneN = data.laneCount;
       const laneH = H / laneN;
@@ -78,7 +89,19 @@ export function SimCanvas({
         const ly = i * laneH;
         const held = r.status === "HELD" || r.status === "CLOSED";
         const moving = !data.paused && !held;
-        const prog = Math.min(1, r.progress + (moving ? r.effectiveSpeed * data.speedMul * elapsed : 0));
+        // Authoritative position extrapolated to now; clamp at the finish so a
+        // car that completes its run visibly parks at the destination until the
+        // server's reset snapshot arrives.
+        const target = Math.min(1, r.progress + (moving ? r.effectiveSpeed * data.speedMul * elapsed : 0));
+        let d = disp.get(r.index);
+        if (d === undefined || target < d - 0.25) {
+          // First sight, or a lap reset (1→0): jump rather than glide backward.
+          d = target;
+        } else {
+          d += (target - d) * ease;
+        }
+        disp.set(r.index, d);
+        const prog = d;
         const x = startX + prog * track;
         const col = held ? "#5c6390" : speedColor(r.effectiveSpeed);
 
@@ -142,7 +165,7 @@ export function SimCanvas({
         ctx.fillStyle = hexA(col, held ? 0.1 : 0.18);
         ctx.fillRect(startX, ry, Math.max(0, x - startX), 1);
 
-        // car
+        // car — parks at the finish during the cooldown between runs
         const cw = Math.min(9, Math.max(5, laneH - 4));
         const ch = Math.max(3, Math.min(6, laneH - 4));
         const cx = Math.round(Math.min(x, finishX));
@@ -151,7 +174,7 @@ export function SimCanvas({
           ctx.fillStyle = hexA(col, 0.25);
           ctx.fillRect(cx - 6, cyTop + 1, 6, Math.max(1, ch - 2));
         }
-        ctx.fillStyle = col;
+        ctx.fillStyle = r.cooldown ? hexA(col, 0.5) : col;
         ctx.fillRect(cx - cw, cyTop, cw, ch);
         ctx.fillStyle = held ? "#7c819e" : lighten(col);
         ctx.fillRect(cx - 2, cyTop, 2, ch);

@@ -5,9 +5,9 @@ export const MIN_LANE_COUNT = 20;
 export const MAX_LANE_COUNT = 120;
 
 // Logical speeds are in units of "progress per second" (progress runs 0..1).
-// Fastest run crosses in ~4s, slowest in ~13s — mirrors the prototype feel.
-export const SPEED_MAX = 1 / 4.0;
-export const SPEED_MIN = 1 / 13.0;
+// Fastest run crosses in ~10s, slowest in ~30s.
+export const SPEED_MAX = 1 / 10.0;
+export const SPEED_MIN = 1 / 30.0;
 
 export function randomBaseSpeed(): number {
   return SPEED_MIN + Math.random() * (SPEED_MAX - SPEED_MIN);
@@ -28,6 +28,7 @@ export function speedColor(effPerSec: number): string {
 }
 
 export const TOUCH_MS = 4500; // agent-interaction highlight lifetime
+export const RUN_COOLDOWN_MS = 5000; // idle gap between a finished run and the next in a lane
 
 // ── Snapshot shapes returned by /api/state ───────────────────────────────────
 export type RouteInfluence = { agentId: string; color: string; name: string };
@@ -45,6 +46,7 @@ export type RouteSnapshot = {
   warn: boolean;
   failedFlash: boolean; // recently failed a delivery
   touch: { color: string; at: number } | null; // last agent to act
+  cooldown: boolean; // idle between runs (no active vehicle in the lane)
   influences: RouteInfluence[];
 };
 
