@@ -1,0 +1,273 @@
+// Sim: Logistics Agent Bonanza — data model
+// See sim_application_design_prompt.md §3 / agent_architecture_prompt.md §9.
+// Implementation note: live per-tick state (car `progress`) is held in the
+// runtime's in-memory world (lib/runtime/world.ts) and never written per tick.
+// The DB is authoritative for everything that matters for the paper trail and
+// analytics: agents, interventions, sim events, completed runs, outbound
+// messages, field defs, and the activity stream. Interventions/events reference
+// a route by FK plus an integer `runSeq` so they survive run resets cheaply.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Auth / personas ──────────────────────────────────────────────────────────
+enum AppRole {
+  ADMIN
+  OPS_MANAGER
+  CX_LEAD
+  TRANSPORT_PLANNER
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  role      AppRole  @default(OPS_MANAGER)
+  color     String   @default("#3fdcff")
+  createdAt DateTime @default(now())
+
+  conversations Conversation[]
+  agents        Agent[]
+}
+
+// ── Agent chat (architecture prompt §9.2) ────────────────────────────────────
+enum MessageRole {
+  USER
+  ASSISTANT
+  TOOL
+}
+
+model Conversation {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+  agent    Agent?
+
+  @@index([userId])
+}
+
+model Message {
+  id             String      @id @default(cuid())
+  conversationId String
+  role           MessageRole
+  content        String?
+  toolCalls      Json?
+  toolResults    Json?
+  createdAt      DateTime    @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+// ── Simulation domain ────────────────────────────────────────────────────────
+enum RouteStatus {
+  ACTIVE
+  HELD
+  CLOSED
+}
+
+enum RunOutcome {
+  IN_PROGRESS
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum SimEventType {
+  DELIVERED
+  FAILED
+  BLOCKED
+  LATE
+  RESET
+}
+
+model Route {
+  id            String      @id @default(cuid())
+  index         Int         @unique
+  label         String
+  status        RouteStatus @default(ACTIVE)
+  attributes    Json? // agent-defined tracked fields (FieldDef, §3.1)
+  currentRunSeq Int         @default(0)
+
+  runs          RouteRun[]
+  interventions Intervention[]
+  events        SimEvent[]
+
+  @@index([status])
+}
+
+// One vehicle journey. Persisted on completion (a reset spawns a new run).
+// Retained across resets for analytics — never GC'd.
+model RouteRun {
+  id         String     @id @default(cuid())
+  routeId    String
+  seq        Int
+  baseSpeed  Float
+  outcome    RunOutcome @default(IN_PROGRESS)
+  attributes Json?
+  startedAt  DateTime   @default(now())
+  endedAt    DateTime?
+
+  route Route @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@index([routeId, seq])
+  @@index([outcome])
+}
+
+// The extensible paper trail AND the live-effect source.
+// kind is an open set: BOOST THROTTLE SET_SPEED HOLD RELEASE CANCEL REASSIGN
+//                      FLAG WARN BLOCKAGE INJECT_FAILURE NOTIFY ...
+model Intervention {
+  id          String   @id @default(cuid())
+  agentId     String?
+  ownerUserId String
+  routeId     String
+  runSeq      Int      @default(0)
+  kind        String
+  params      Json?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  route Route  @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  agent Agent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@index([routeId, active])
+  @@index([agentId, createdAt])
+}
+
+model SimEvent {
+  id        String       @id @default(cuid())
+  type      SimEventType
+  routeId   String
+  runSeq    Int          @default(0)
+  payload   Json?
+  consumed  Boolean      @default(false)
+  createdAt DateTime     @default(now())
+
+  route Route @relation(fields: [routeId], references: [id], onDelete: Cascade)
+
+  @@index([type, createdAt])
+  @@index([consumed, createdAt])
+}
+
+// ── Agents ───────────────────────────────────────────────────────────────────
+enum AgentStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  DECOMMISSIONED
+}
+
+enum TriggerType {
+  MONITOR
+  EVENT
+  SCHEDULE
+}
+
+enum Capability {
+  READ
+  WRITE
+  READ_WRITE
+}
+
+model Agent {
+  id             String      @id @default(cuid())
+  conversationId String      @unique
+  ownerUserId    String
+  name           String
+  color          String
+  status         AgentStatus @default(DRAFT)
+  triggerType    TriggerType
+  triggerConfig  Json
+  spec           Json
+  capability     Capability  @default(READ)
+  canDefineData  Boolean     @default(false)
+  approvedAt     DateTime?
+  createdAt      DateTime    @default(now())
+
+  conversation  Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  owner         User             @relation(fields: [ownerUserId], references: [id])
+  interventions Intervention[]
+  outbound      OutboundMessage[]
+  fields        FieldDef[]
+
+  @@index([status, triggerType])
+  @@index([ownerUserId])
+}
+
+// CX customer-notification queue — makes a CX agent's effect visible.
+model OutboundMessage {
+  id        String   @id @default(cuid())
+  agentId   String?
+  routeIndex Int?
+  channel   String
+  to        String
+  body      String
+  status    String   @default("QUEUED")
+  createdAt DateTime @default(now())
+
+  agent Agent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+}
+
+// Append-only feed powering the right-hand terminal log.
+model ActivityEvent {
+  id        String   @id @default(cuid())
+  agentId   String?
+  userId    String?
+  color     String   @default("#9aa0c4")
+  tag       String   @default("SYS")
+  text      String
+  level     String   @default("ACTION") // ACTION | SYSTEM | ALERT
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// ── Agent-defined fields (§3.1) ──────────────────────────────────────────────
+enum FieldType {
+  NUMBER
+  DATETIME
+  STRING
+  BOOLEAN
+}
+
+enum FieldCompute {
+  ON_RUN_START
+  EACH_TICK
+  ON_EVENT
+  MANUAL
+}
+
+model FieldDef {
+  id          String       @id @default(cuid())
+  key         String
+  label       String
+  entity      String // "Route" | "RouteRun"
+  type        FieldType
+  compute     FieldCompute
+  expression  String?
+  unit        String?
+  ownerUserId String
+  agentId     String?
+  active      Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+
+  agent Agent? @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@unique([entity, key])
+  @@index([active, compute])
+}

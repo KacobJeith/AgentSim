@@ -1,0 +1,26 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next
+/.next/
+/out/
+next-env.d.ts
+
+# production
+/build
+
+# env
+.env
+.env*.local
+
+# prisma
+/prisma/*.db
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
+/coverage
+*.tsbuildinfo
