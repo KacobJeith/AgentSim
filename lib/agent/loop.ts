@@ -7,7 +7,7 @@ import type { StreamEvent } from "./events";
 import { messagesToContents, type StoredToolCall, type StoredToolResult } from "./serialize";
 import { buildSystemInstruction } from "./system-prompt";
 import { getGeminiClient, getGeminiModel, hasGemini } from "./client";
-import { interpretBrief, compileAgentSpec, describeFlat, type FlatAgentSpec } from "@/lib/runtime/authoring";
+import { compileAgentSpec, type FlatAgentSpec } from "@/lib/runtime/authoring";
 
 const MAX_STEPS = 6;
 
@@ -55,50 +55,39 @@ const newCallId = () => `c${Date.now()}_${++_callSeq}`;
 
 type ModelTurn = { text: string; calls: StoredToolCall[] };
 
-/** One model turn. Uses Gemini when configured, else the local interpreter. */
+/** One model turn against Gemini. Errors propagate so they surface to the operator. */
 async function* modelTurn(ctx: AuthContext): AsyncGenerator<StreamEvent, ModelTurn> {
+  if (!hasGemini()) {
+    throw new Error("The assistant LLM is not configured. Set GEMINI_API_KEY to enable SIM-CTRL.");
+  }
+
   const messages = await prisma.message.findMany({
     where: { conversationId: ctx.conversationId! },
     orderBy: { createdAt: "asc" },
   });
 
-  if (hasGemini()) {
-    try {
-      const client = getGeminiClient();
-      const system = await buildSystemInstruction(ctx);
-      const stream = await client.models.generateContentStream({
-        model: getGeminiModel(),
-        contents: messagesToContents(messages),
-        config: { systemInstruction: system, tools: [{ functionDeclarations: toolDeclarations() as never }] },
-      });
-      let text = "";
-      const calls: StoredToolCall[] = [];
-      for await (const chunk of stream) {
-        const parts = chunk.candidates?.[0]?.content?.parts ?? [];
-        for (const part of parts) {
-          if (typeof part.text === "string" && part.text) {
-            text += part.text;
-            yield { type: "text_delta", delta: part.text };
-          }
-          if (part.functionCall?.name) {
-            calls.push({ id: newCallId(), name: part.functionCall.name, args: part.functionCall.args ?? {} });
-          }
-        }
+  const client = getGeminiClient();
+  const system = await buildSystemInstruction(ctx);
+  const stream = await client.models.generateContentStream({
+    model: getGeminiModel(),
+    contents: messagesToContents(messages),
+    config: { systemInstruction: system, tools: [{ functionDeclarations: toolDeclarations() as never }] },
+  });
+  let text = "";
+  const calls: StoredToolCall[] = [];
+  for await (const chunk of stream) {
+    const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+    for (const part of parts) {
+      if (typeof part.text === "string" && part.text) {
+        text += part.text;
+        yield { type: "text_delta", delta: part.text };
       }
-      return { text, calls };
-    } catch {
-      // fall through to local interpreter on any Gemini error
+      if (part.functionCall?.name) {
+        calls.push({ id: newCallId(), name: part.functionCall.name, args: part.functionCall.args ?? {} });
+      }
     }
   }
-
-  // ── Local fallback: turn the latest user brief into an agent_deploy proposal ──
-  const lastUser = [...messages].reverse().find((m) => m.role === "USER");
-  const brief = lastUser?.content ?? "";
-  const name = deriveAgentName(brief);
-  const flat = interpretBrief(brief, name);
-  const reply = `Proposed: ${describeFlat(flat)} Approve to deploy it to the background runtime.`;
-  yield { type: "text_delta", delta: reply };
-  return { text: reply, calls: [{ id: newCallId(), name: "agent_deploy", args: flat as unknown as Record<string, unknown> }] };
+  return { text, calls };
 }
 
 function deriveAgentName(brief: string): string {

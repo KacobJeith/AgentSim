@@ -60,13 +60,25 @@ export const routeInspect = defineTool({
 
 export const simMetrics = defineTool({
   name: "sim_metrics",
-  description: "Get live fleet metrics: delivered, throughput/min, avg speed %, active agents.",
+  description: "Get live fleet metrics: route status counts (active/held/closed/cooldown), delivered, throughput/min, avg speed %, active agents.",
   tier: "auto",
   inputSchema: z.object({}),
   describe: () => "Read fleet metrics.",
   async execute(_input, ctx) {
     requireCapability(ctx, "read");
-    return { ok: true, summary: "Fleet metrics.", data: world.snapshot().metrics };
+    const snap = world.snapshot();
+    const routes = {
+      total: snap.routes.length,
+      active: snap.routes.filter((r) => r.status === "ACTIVE" && !r.cooldown).length,
+      held: snap.routes.filter((r) => r.status === "HELD").length,
+      closed: snap.routes.filter((r) => r.status === "CLOSED").length,
+      cooldown: snap.routes.filter((r) => r.cooldown).length,
+    };
+    return {
+      ok: true,
+      summary: `${routes.active} active · ${routes.held} held · ${routes.closed} closed of ${routes.total} routes.`,
+      data: { routes, ...snap.metrics },
+    };
   },
 });
 

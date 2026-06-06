@@ -44,15 +44,11 @@ export async function getAuthContext(): Promise<AuthContext | null> {
     // cookies() unavailable outside a request scope (e.g. runtime) — fine.
   }
 
-  const user = userId
-    ? await prisma.user.findUnique({
-        where: { id: userId },
-        select: { id: true, email: true, name: true, role: true, color: true },
-      })
-    : await prisma.user.findFirst({
-        orderBy: { createdAt: "asc" },
-        select: { id: true, email: true, name: true, role: true, color: true },
-      });
+  const select = { id: true, email: true, name: true, role: true, color: true } as const;
+  // Look up the cookie's persona; if it's stale (e.g. the DB was reseeded with
+  // new ids), fall back to the first user instead of failing auth entirely.
+  let user = userId ? await prisma.user.findUnique({ where: { id: userId }, select }) : null;
+  if (!user) user = await prisma.user.findFirst({ orderBy: { createdAt: "asc" }, select });
 
   if (!user) return null;
   return {
