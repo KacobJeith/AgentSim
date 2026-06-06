@@ -100,11 +100,14 @@ button { font-family:inherit; color:inherit; cursor:pointer; border:none; backgr
 .persona-txt b { display:block; font-size:15px; color:var(--txt); font-weight:normal; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .persona-txt i { display:block; font-size:11px; color:var(--txt-dim); font-style:normal; letter-spacing:.2px; line-height:1.08; }
 
-.new-agent-btn { margin:10px 14px 12px; padding:12px; background:var(--neon-green); color:#042014;
-  font-family:'Press Start 2P',monospace; font-size:10px; letter-spacing:1px; text-align:center;
-  box-shadow:0 0 0 2px var(--bg-void),4px 4px 0 rgba(0,0,0,.4); transition:transform .05s,box-shadow .05s; }
-.new-agent-btn:hover { background:#4dffb0; }
-.new-agent-btn:active { transform:translate(2px,2px); box-shadow:0 0 0 2px var(--bg-void),2px 2px 0 rgba(0,0,0,.4); }
+.nav-actions { display:flex; gap:8px; margin:10px 14px 12px; }
+.sim-chat-btn, .add-agent-btn { padding:12px; font-family:'Press Start 2P',monospace; font-size:10px; letter-spacing:1px;
+  text-align:center; box-shadow:0 0 0 2px var(--bg-void),4px 4px 0 rgba(0,0,0,.4); transition:transform .05s,box-shadow .05s; }
+.sim-chat-btn:active, .add-agent-btn:active { transform:translate(2px,2px); box-shadow:0 0 0 2px var(--bg-void),2px 2px 0 rgba(0,0,0,.4); }
+.sim-chat-btn { flex:1; background:var(--neon-green); color:#042014; }
+.sim-chat-btn:hover { background:#4dffb0; }
+.add-agent-btn { flex:none; background:var(--bg-panel-2); color:var(--txt); border:1px solid var(--line-bright); }
+.add-agent-btn:hover { color:var(--neon-green); border-color:var(--neon-green); }
 
 .thread-list { flex:1; overflow-y:auto; padding:0 12px 12px; min-height:0; }
 .empty-state { text-align:center; color:var(--txt-faint); padding:36px 24px; font-size:18px; line-height:1.4; }

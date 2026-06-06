@@ -99,6 +99,11 @@ export function hasCapability(ctx: AuthContext, cap: Capability): boolean {
   return ROLE_CAPS[ctx.role]?.includes(cap) ?? false;
 }
 
+/** Whether a role holds a capability, independent of a request context. */
+export function roleHasCapability(role: AppRole, cap: Capability): boolean {
+  return ROLE_CAPS[role]?.includes(cap) ?? false;
+}
+
 export function requireCapability(ctx: AuthContext, cap: Capability): void {
   if (!hasCapability(ctx, cap)) {
     throw new ForbiddenError(

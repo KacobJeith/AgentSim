@@ -31,7 +31,7 @@ export function ChatView({
   onDecommission: () => void;
 }) {
   const [items, setItems] = useState<Item[]>([]);
-  const [title, setTitle] = useState(agent?.name ?? "New agent");
+  const [title, setTitle] = useState(agent?.name ?? "SIM chat");
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -65,7 +65,7 @@ export function ChatView({
     const res = await fetch(`/api/conversation?id=${conversationId}`, { cache: "no-store" });
     if (!res.ok) return;
     const conv = await res.json();
-    setTitle(conv.agent?.name ?? conv.title ?? "New agent");
+    setTitle(conv.agent?.name ?? conv.title ?? "SIM chat");
     setItems(rebuild(conv.messages));
   };
 
@@ -148,7 +148,7 @@ export function ChatView({
       <div className="chat-messages" ref={bodyRef}>
         {items.length === 0 && (
           <div className="chat-intro">
-            <div className="intro-line">Ask about the live routes, take action directly, or set up a background agent. SIM-CTRL reads real fleet state and can speed up, slow down, hold, flag, notify, or inject disruptions.</div>
+            <div className="intro-line">Chat with the sim about the live fleet — ask about routes or take action directly. SIM-CTRL reads real fleet state and can speed up, slow down, hold, flag, notify, or inject disruptions. To build a background agent, use <b style={{ color: "var(--neon-green)" }}>+ Agent</b> (Agent Builder).</div>
           </div>
         )}
         {items.map((it, i) => (

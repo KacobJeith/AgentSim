@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Fleet — Agent Builder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="builder.css?v=1" />
+</head>
+<body>
+<div id="app">
+
+  <!-- ===================== HEADER ===================== -->
+  <header class="hdr">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none"><path d="M3 16h11l-1.5-5.5a2 2 0 0 0-1.9-1.5H3v7Z" fill="currentColor"/><path d="M14 11h3.6a2 2 0 0 1 1.8 1.1L21 16h-7v-5Z" fill="currentColor" opacity=".7"/><circle cx="7" cy="17.5" r="1.8" fill="#463A6E" stroke="currentColor" stroke-width="1.3"/><circle cx="17" cy="17.5" r="1.8" fill="#463A6E" stroke="currentColor" stroke-width="1.3"/></svg>
+      </div>
+      <div class="brand-txt">
+        <div class="brand-name">Fleet</div>
+        <div class="brand-sub">Agent Builder</div>
+      </div>
+    </div>
+
+    <nav class="stages" id="stages"></nav>
+
+    <div class="hdr-right">
+      <a class="sim-link" href="/sim" target="_top" title="Open the live fleet simulation">
+        <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M3 9h18M8 18v2M16 18v2M7 20h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        Fleet sim
+      </a>
+      <button class="persona-chip" id="personaChip"></button>
+    </div>
+  </header>
+
+  <!-- ===================== BODY ===================== -->
+  <div class="body">
+
+    <!-- chat -->
+    <section class="chat">
+      <div class="chat-head">
+        <div class="chat-orb">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 3a4 4 0 0 1 4 4v1a4 4 0 0 1 0 8v1a4 4 0 0 1-8 0v-1a4 4 0 0 1 0-8V7a4 4 0 0 1 4-4Z" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="11.5" r="1.6" fill="currentColor"/></svg>
+        </div>
+        <div class="ch-txt">
+          <b>Builder</b>
+          <span>Plain language in, agent out</span>
+        </div>
+      </div>
+      <div class="msgs" id="msgs"></div>
+      <div class="composer">
+        <div class="composer-box">
+          <textarea id="composer" rows="1" placeholder="Describe the agent you want to build…"></textarea>
+          <button class="send-btn" id="send" title="Send">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M5 12h13M12 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+        <div class="composer-hint">The platform handles identity, audit, and rollback for you.</div>
+      </div>
+    </section>
+
+    <!-- work pane -->
+    <main class="work" id="work">
+      <div class="work-inner" id="workInner"></div>
+    </main>
+
+  </div>
+</div>
+
+<!-- LLM bridge: window.llm.complete lets the builder's plan drafting call the
+     app's own /api/builder/plan endpoint (Gemini-backed). Returns "" on any
+     failure so the deterministic in-browser fallback plan takes over. -->
+<script>
+window.llm = {
+  async complete({ messages }) {
+    try {
+      const res = await fetch("/api/builder/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages }),
+      });
+      if (!res.ok) return "";
+      const data = await res.json();
+      return typeof data.text === "string" ? data.text : "";
+    } catch {
+      return "";
+    }
+  },
+};
+</script>
+
+<script src="builder-data.js?v=1"></script>
+<script src="builder-plan.js?v=1"></script>
+<script src="builder-test.js?v=1"></script>
+<script src="builder-app.js?v=1"></script>
+</body>
+</html>

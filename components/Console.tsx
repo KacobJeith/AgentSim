@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useSimState } from "@/hooks/useSimState";
 import { useActivity } from "@/hooks/useActivity";
 import { SimCanvas } from "./SimCanvas";
@@ -12,6 +13,7 @@ import type { AgentListItem } from "@/lib/api/agents";
 type Persona = { id: string; name: string | null; role: string; color: string };
 
 export default function Console() {
+  const router = useRouter();
   const { snap, ref } = useSimState();
   const { lines, outbox, clear } = useActivity();
 
@@ -70,12 +72,16 @@ export default function Console() {
     await fetch("/api/personas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: p.id }) });
   };
 
-  const newAgent = async () => {
-    const res = await fetch("/api/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "new" }) });
+  // Open the active persona's persistent "chat with the sim" thread.
+  const openSimChat = async () => {
+    const res = await fetch("/api/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "sim_chat" }) });
     if (!res.ok) return;
     const data = await res.json();
     setOpen({ conversationId: data.conversationId, persona: data.persona });
   };
+
+  // Agent building lives in the Agent Builder; route there.
+  const addAgent = () => router.push("/builder");
 
   const openAgent = (a: AgentListItem) => {
     setOpen({ conversationId: a.conversationId, persona: { id: "", name: a.ownerName, role: a.ownerRole, color: a.color } });
@@ -156,10 +162,13 @@ export default function Console() {
             ))}
           </div>
         </div>
-        <button className="new-agent-btn" onClick={newAgent}>+ NEW AGENT</button>
+        <div className="nav-actions">
+          <button className="sim-chat-btn" onClick={openSimChat} title="Live chat with the sim — ask about routes or take action directly">CHAT WITH SIM</button>
+          <button className="add-agent-btn" onClick={addAgent} title="Build a background agent in the Agent Builder">+ AGENT</button>
+        </div>
         <div className="thread-list">
           {agents.length === 0 && (
-            <div className="empty-state"><span className="big">□</span>No agents yet.<br />Pick a persona above, then<br /><b style={{ color: "var(--neon-green)" }}>+ New agent</b> to brief one<br />in plain language.</div>
+            <div className="empty-state"><span className="big">□</span>No agents yet.<br />Pick a persona above, then<br /><b style={{ color: "var(--neon-green)" }}>+ Agent</b> to build one<br />in the Agent Builder.</div>
           )}
           {agents.map((a) => (
             <div key={a.id} className={"thread" + (a.enabled ? "" : " off")} style={{ ["--tc" as string]: a.color }}>
