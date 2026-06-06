@@ -8,10 +8,3 @@ export function roleLabel(role: string): string {
     }[role] ?? role
   );
 }
-
-export const SUGGESTIONS = [
-  "Boost the slowest 10 routes by 60%",
-  "Flag routes whose ETA slips past plan",
-  "Notify customers when a delivery fails",
-  "Every 15s, block 3 random routes",
-];

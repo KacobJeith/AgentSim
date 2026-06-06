@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { streamChat, type StreamEvent } from "./chatStream";
-import { roleLabel, SUGGESTIONS } from "./labels";
+import { roleLabel } from "./labels";
 import type { AgentListItem } from "@/lib/api/agents";
 
 type Persona = { id: string; name: string | null; role: string; color: string };
@@ -148,12 +148,7 @@ export function ChatView({
       <div className="chat-messages" ref={bodyRef}>
         {items.length === 0 && (
           <div className="chat-intro">
-            <div className="intro-line">Brief your agent. It deploys to the background runtime and monitors the live routes on its own — speed up, slow down, hold, flag, notify, or inject disruptions.</div>
-            <div className="sugg-chips">
-              {SUGGESTIONS.map((s) => (
-                <button key={s} className="sugg" onClick={() => { if (inputRef.current) { inputRef.current.value = s; send(); } }}>{s}</button>
-              ))}
-            </div>
+            <div className="intro-line">Ask about the live routes, take action directly, or set up a background agent. SIM-CTRL reads real fleet state and can speed up, slow down, hold, flag, notify, or inject disruptions.</div>
           </div>
         )}
         {items.map((it, i) => (
@@ -165,7 +160,7 @@ export function ChatView({
         <textarea
           ref={inputRef}
           rows={1}
-          placeholder="Describe this agent's job…"
+          placeholder="Ask about the routes, or describe what you want done…"
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
