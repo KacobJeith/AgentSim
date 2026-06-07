@@ -28,6 +28,7 @@ export type Lane = {
   run: Run;
   count: number;
   cooldownUntil?: number; // epoch ms; while set+future the lane is idle between runs
+  parkedFail?: boolean; // finished as FAILED and parked at the line until an agent clears the flag
 };
 
 export type Effect = {
@@ -89,6 +90,7 @@ type World = {
   touch: ({ color: string; at: number } | null)[];
   warnUntil: number[];
   failFlash: number[];
+  failHold: boolean[]; // persistent per-lane failure flag; only an agent clears it (never time-based)
   running: boolean;
   paused: boolean;
   speedMul: number;
@@ -138,6 +140,7 @@ export function getWorld(): World {
       touch: new Array(n).fill(null),
       warnUntil: new Array(n).fill(0),
       failFlash: new Array(n).fill(0),
+      failHold: new Array(n).fill(false),
       running: false,
       paused: false,
       speedMul: 1,
@@ -148,7 +151,13 @@ export function getWorld(): World {
       lastTickAt: Date.now(),
     };
   }
-  return g.__simWorld;
+  // Backfill fields added after a long-lived world was first created (the world
+  // persists on globalThis across dev HMR and requests, so a hot-reload won't
+  // re-run the initializer above). Without this, newly-added arrays read as
+  // undefined and crash snapshot()/tick().
+  const w = g.__simWorld;
+  if (!w.failHold || w.failHold.length !== w.laneCount) w.failHold = new Array(w.laneCount).fill(false);
+  return w;
 }
 
 // ── effect math ──────────────────────────────────────────────────────────────
@@ -238,6 +247,16 @@ export function tick(dt: number): { completions: DomainCompletion[] } {
 
   let spSum = 0;
   for (const lane of w.lanes) {
+    // Parked after a failed delivery: the lane holds at the finish line and the
+    // cooldown does NOT run while the failure flag is raised. The sim checks
+    // every tick; only once an agent has removed the flag does the cooldown
+    // begin, after which the lane proceeds to restart naturally.
+    if (lane.parkedFail) {
+      if (w.failHold[lane.index]) continue; // flag still up — stay parked, no cooldown yet
+      lane.parkedFail = false; // an agent cleared the flag → release the lane into cooldown
+      lane.cooldownUntil = now + RUN_COOLDOWN_MS;
+      continue; // idle through the freshly started cooldown
+    }
     // Cooldown: lane sits idle after a completed run; the next run only
     // initializes once RUN_COOLDOWN_MS has elapsed.
     if (lane.cooldownUntil != null) {
@@ -259,7 +278,8 @@ export function tick(dt: number): { completions: DomainCompletion[] } {
           w.totalDelivered++;
           w.completionTimes.push(now);
         } else {
-          w.failFlash[lane.index] = now + 1600;
+          w.failFlash[lane.index] = now + 1600; // transient red flash (visual only)
+          w.failHold[lane.index] = true; // persistent flag — only an agent clears it
         }
         completions.push({
           routeIndex: lane.index,
@@ -276,7 +296,14 @@ export function tick(dt: number): { completions: DomainCompletion[] } {
         );
         if (lane.status === "HELD") lane.status = "ACTIVE";
         lane.run.progress = 1; // park at the finish line for the idle window
-        lane.cooldownUntil = now + RUN_COOLDOWN_MS;
+        if (outcome === "DELIVERED") {
+          // Successful runs idle straight into the cooldown, then restart.
+          lane.cooldownUntil = now + RUN_COOLDOWN_MS;
+        } else {
+          // Failed runs park until an agent removes the failure flag; the
+          // cooldown only starts afterwards (handled at the top of the loop).
+          lane.parkedFail = true;
+        }
       }
     }
     spSum += Math.min(1.4, effectiveSpeed(w, lane.index) / SPEED_MAX);
@@ -348,6 +375,7 @@ export function snapshot(): StateSnapshot {
       count: lane.count,
       warn,
       failedFlash: w.failFlash[idx] > now,
+      failHold: w.failHold[idx],
       touch: tch ? { color: tch.color, at: tch.at } : null,
       cooldown,
       influences: [...influencers.values()].map((a) => ({
@@ -426,10 +454,17 @@ export function laneAttributes(idx: number): Record<string, number> {
   return getWorld().lanes[idx]?.run.attributes ?? {};
 }
 
-export function applySpeedEffect(agentId: string, idx: number, factor: number, color?: string) {
+export function applySpeedEffect(agentId: string, idx: number, factor: number, color?: string, replace = false) {
   const w = getWorld();
   const lane = w.lanes[idx];
   if (!lane) return;
+  // An absolute set (replace=true) drops any prior speed effect on this run so the
+  // new factor fully overwrites it. Without this, speed effects stack
+  // multiplicatively and a factor of 0 becomes an absorbing zero that no later
+  // intervention can recover.
+  if (replace) {
+    w.effects = w.effects.filter((e) => !(e.kind === "speed" && e.routeIndex === idx && e.runSeq === lane.run.seq));
+  }
   w.effects.push({ id: newEffectId(), agentId, kind: "speed", routeIndex: idx, runSeq: lane.run.seq, factor, color });
   touchLane(idx, color ?? w.agents.get(agentId)?.color ?? "#3fdcff");
 }
@@ -470,6 +505,21 @@ export function markFailure(agentId: string, idx: number) {
   if (!lane) return;
   lane.run.doomed = true;
   touchLane(idx, w.agents.get(agentId)?.color ?? "#ff5b5b");
+}
+/**
+ * Remove the failure flag a failed delivery left on a route. This is the only
+ * way the flag clears — it never expires on its own. While the flag is up the
+ * lane stays parked at the finish line; once an agent clears it the next tick
+ * starts the cooldown and the route restarts naturally.
+ */
+export function clearFailure(agentId: string, idx: number): boolean {
+  const w = getWorld();
+  if (idx < 0 || idx >= w.laneCount) return false;
+  if (!w.failHold[idx]) return false; // nothing to clear
+  w.failHold[idx] = false; // drop the flag; tick() picks it up and begins cooldown
+  w.failFlash[idx] = 0; // clean the transient flash too
+  touchLane(idx, w.agents.get(agentId)?.color ?? "#3fdcff");
+  return true;
 }
 export function cancelRun(agentId: string, idx: number) {
   // fail the current run immediately by pushing progress to completion as doomed
@@ -532,6 +582,30 @@ export function setLaneCount(n: number) {
   w.touch = new Array(n).fill(null);
   w.warnUntil = new Array(n).fill(0);
   w.failFlash = new Array(n).fill(0);
+  w.failHold = new Array(n).fill(false);
+  for (const a of w.agents.values()) a.appliedRuns = new Set();
+  for (const lane of w.lanes) computeFields(w, lane, "ON_RUN_START");
+}
+
+/**
+ * Reset the simulation to a fresh start — regenerate all lanes/runs, clear active
+ * interventions and visual state, and zero out lifetime metrics — while KEEPING
+ * deployed agents loaded (their `appliedRuns` bookkeeping is cleared so triggers
+ * can fire again on the new runs). Lane count is preserved.
+ */
+export function restartWorld() {
+  const w = getWorld();
+  const n = w.laneCount;
+  w.lanes = buildLanes(n);
+  w.effects = [];
+  w.touch = new Array(n).fill(null);
+  w.warnUntil = new Array(n).fill(0);
+  w.failFlash = new Array(n).fill(0);
+  w.failHold = new Array(n).fill(false);
+  w.totalDelivered = 0;
+  w.completionTimes = [];
+  w.metrics = { delivered: 0, throughput: 0, avgSpeed: 1, activeAgents: w.metrics.activeAgents };
+  w.lastTickAt = Date.now();
   for (const a of w.agents.values()) a.appliedRuns = new Set();
   for (const lane of w.lanes) computeFields(w, lane, "ON_RUN_START");
 }

@@ -21,6 +21,8 @@ export function ChatView({
   onChanged,
   onToggle,
   onDecommission,
+  onDelete,
+  onEdit,
 }: {
   conversationId: string;
   persona: Persona;
@@ -29,9 +31,11 @@ export function ChatView({
   onChanged: () => void;
   onToggle: (enabled: boolean) => void;
   onDecommission: () => void;
+  onDelete?: () => void;
+  onEdit?: () => void;
 }) {
   const [items, setItems] = useState<Item[]>([]);
-  const [title, setTitle] = useState(agent?.name ?? "New agent");
+  const [title, setTitle] = useState(agent?.name ?? "SIM chat");
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -65,7 +69,7 @@ export function ChatView({
     const res = await fetch(`/api/conversation?id=${conversationId}`, { cache: "no-store" });
     if (!res.ok) return;
     const conv = await res.json();
-    setTitle(conv.agent?.name ?? conv.title ?? "New agent");
+    setTitle(conv.agent?.name ?? conv.title ?? "SIM chat");
     setItems(rebuild(conv.messages));
   };
 
@@ -139,16 +143,19 @@ export function ChatView({
         </div>
         {agent && (
           <>
+            {onEdit && <button className="chat-edit" onClick={onEdit} title="Edit this agent in the Agent Builder">EDIT</button>}
             <div className={"toggle" + (agent.enabled ? " on" : "")} style={{ ["--ac" as string]: tc }} title={agent.enabled ? "Active" : "Paused"} onClick={() => onToggle(!agent.enabled)}><i /></div>
-            <button className="chat-del" onClick={onDecommission} title="Decommission agent">✕</button>
+            <button className="chat-del" onClick={onDecommission} title="Decommission agent — retire but keep its history">✕</button>
+            {onDelete && <button className="chat-del danger" onClick={onDelete} title="Delete agent — permanently remove it and its conversation">🗑</button>}
           </>
         )}
       </div>
 
       <div className="chat-messages" ref={bodyRef}>
-        {items.length === 0 && (
+        {agent && <DeployedCard agent={agent} persona={persona} tc={tc} />}
+        {!agent && items.length === 0 && (
           <div className="chat-intro">
-            <div className="intro-line">Ask about the live routes, take action directly, or set up a background agent. SIM-CTRL reads real fleet state and can speed up, slow down, hold, flag, notify, or inject disruptions.</div>
+            <div className="intro-line">Chat with the sim about the live fleet — ask about routes or take action directly. SIM-CTRL reads real fleet state and can speed up, slow down, hold, flag, notify, or inject disruptions. To build a background agent, use <b style={{ color: "var(--neon-green)" }}>+ Agent</b> (Agent Builder).</div>
           </div>
         )}
         {items.map((it, i) => (
@@ -197,6 +204,40 @@ function Bubble({ item, tc, onResume }: { item: Item; tc: string; onResume: (id:
     );
   if (item.role === "me") return <div className="msg me"><div className="bubble">{item.text}</div></div>;
   return <div className="msg agent"><div className="agent-av">◈</div><div className="bubble">{item.text}</div></div>;
+}
+
+function DeployedCard({ agent, persona, tc }: { agent: AgentListItem; persona: Persona; tc: string }) {
+  const statusLabel = agent.status === "ACTIVE" ? "Live" : agent.status === "PAUSED" ? "Paused" : agent.status === "DRAFT" ? "Draft" : "Retired";
+  const statusClass = agent.status === "ACTIVE" ? "live" : agent.status === "PAUSED" ? "paused" : "draft";
+  return (
+    <div className="deployed-card" style={{ ["--tc" as string]: tc }}>
+      <div className="dc-does">{agent.whatItDoes}</div>
+      <div className="dc-row">
+        <span className="k">Agent</span>
+        <span className="v">{agent.name} <code>{agent.agentCode}</code></span>
+      </div>
+      <div className="dc-row">
+        <span className="k">Owner</span>
+        <span className="v"><span className="dc-av" style={{ background: tc }}>{(persona.name ?? "?")[0]}</span>{persona.name} · {roleLabel(persona.role)}</span>
+      </div>
+      <div className="dc-row">
+        <span className="k">Trigger</span>
+        <span className="v">{agent.triggerText}</span>
+      </div>
+      <div className="dc-row">
+        <span className="k">Writes to</span>
+        <span className="v dc-tags">{agent.writesTo.length ? agent.writesTo.map((w) => <span key={w} className="dc-tag">{w}</span>) : <span className="dc-tag muted">Read-only</span>}</span>
+      </div>
+      <div className="dc-row">
+        <span className="k">Safeguards</span>
+        <span className="v">Audit log · 30-min rollback · 90s override</span>
+      </div>
+      <div className="dc-row">
+        <span className="k">Status</span>
+        <span className="v"><span className={"live-dot " + statusClass} />{statusLabel}</span>
+      </div>
+    </div>
+  );
 }
 
 function describeArgs(name: string, args: unknown): string {

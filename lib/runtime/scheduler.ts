@@ -9,7 +9,6 @@ import {
   getWorld,
   tick as tickWorld,
   resolveTargets,
-  laneAttributes,
   effectiveSpeed,
   type RuntimeAgent,
   type AgentAction,
@@ -26,7 +25,10 @@ function state() {
   return g.__simScheduler;
 }
 
-const ETA_SLACK_MS = 600;
+// Default ETA-slip tolerance: a route running >15% slower than its plan (so its
+// ETA drifts past projection) trips the trigger. A held/zero-speed route slips
+// without bound and always fires.
+const ETA_SLIP_DEFAULT = 0.15;
 
 export async function startScheduler() {
   const s = state();
@@ -245,13 +247,14 @@ function matchMonitor(condition: string, value: number): number[] {
   const w = getWorld();
   const all = [...Array(w.laneCount).keys()];
   if (condition === "all") return all;
+  if (condition === "random") return resolveTargets(`random:${Math.round(value) || 3}`);
   if (condition === "slowest") return resolveTargets(`slowest:${Math.round(value) || 8}`);
   if (condition === "fastest") return resolveTargets(`fastest:${Math.round(value) || 8}`);
   if (condition === "eta_slip") {
-    return all.filter((i) => {
-      const a = laneAttributes(i);
-      return a.estimatedDelivery != null && a.projectedDelivery != null && a.estimatedDelivery > a.projectedDelivery + ETA_SLACK_MS;
-    });
+    // `value` (compiled default 0.33) is the allowed fractional slip; clamp to a
+    // sane 0..1 and fall back to ETA_SLIP_DEFAULT for nonsense values.
+    const slack = value > 0 && value <= 1 ? value : ETA_SLIP_DEFAULT;
+    return all.filter((i) => etaSlipFraction(i) > slack);
   }
   // pace_below: fraction of max speed below `value`
   return all.filter((i) => {
@@ -266,6 +269,29 @@ function pace(idx: number): number {
   const w = getWorld();
   if (!w.lanes[idx]) return 1;
   return Math.min(1.4, effectiveSpeed(w, idx) / SPEED_MAX);
+}
+
+/**
+ * Fractional ETA slip vs. the route's plan, derived live from lane state instead
+ * of user-defined fields. The plan pace is the run's baseSpeed (progress/sec);
+ * the actual pace is its effectiveSpeed (baseSpeed × multiplier, or 0 if held).
+ *   - in-plan / ahead → 0
+ *   - X% slower than plan → X (e.g. half speed → 1.0 = "100% behind")
+ *   - stopped / held / zero speed → Infinity (ETA unbounded; always slipping)
+ * Idle lanes (closed, parked after a failure, or in cooldown between runs) report 0.
+ */
+function etaSlipFraction(idx: number): number {
+  const w = getWorld();
+  const lane = w.lanes[idx];
+  if (!lane) return 0;
+  if (lane.status === "CLOSED" || lane.parkedFail) return 0;
+  if (lane.cooldownUntil != null && Date.now() < lane.cooldownUntil) return 0;
+  if (1 - lane.run.progress <= 1e-6) return 0; // effectively delivered
+  const base = lane.run.baseSpeed;
+  if (base <= 0) return 0;
+  const eff = effectiveSpeed(w, idx);
+  if (eff <= 0) return Infinity; // stopped/held → ETA unbounded
+  return base / eff - 1; // fractional lateness vs plan
 }
 
 function monitorLine(agent: RuntimeAgent, condition: string, idx: number): string {

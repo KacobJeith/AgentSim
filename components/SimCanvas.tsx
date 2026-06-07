@@ -7,8 +7,13 @@ const NUM_GUTTER = 34;
 const ICON_X = 18;
 const TAB_W = 4;
 const RIGHT_GUTTER = 40;
-const WARN_COL = "#ffd23f";
-const FAIL_COL = "#ff5b5b";
+const WARN_COL = "#A9761B";
+const FAIL_COL = "#AF3A2C";
+const HELD_COL = "#8A8174";
+const LANE_NUM_COL = "#6B6357";
+const FINISH_COL = "#2E7D58";
+const COUNT_COL = "#211E18";
+const COUNT_DIM = "#8A8174";
 
 function hexA(hex: string, a: number): string {
   const h = hex.replace("#", "");
@@ -37,7 +42,7 @@ export function SimCanvas({
   useEffect(() => {
     const canvas = canvasRef.current!;
     const ctx = canvas.getContext("2d")!;
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = true;
     let raf = 0;
     let W = 0,
       H = 0;
@@ -103,11 +108,11 @@ export function SimCanvas({
         disp.set(r.index, d);
         const prog = d;
         const x = startX + prog * track;
-        const col = held ? "#5c6390" : speedColor(r.effectiveSpeed);
+        const col = held ? HELD_COL : speedColor(r.effectiveSpeed);
 
         // alt band
         if (i % 2) {
-          ctx.fillStyle = "rgba(255,255,255,0.018)";
+          ctx.fillStyle = "rgba(33,30,24,0.025)";
           ctx.fillRect(0, ly, W, laneH);
         }
         // watch wash (agent influence)
@@ -137,7 +142,7 @@ export function SimCanvas({
         }
 
         // lane number
-        ctx.fillStyle = hexA(r.warn ? WARN_COL : "#9aa0c4", r.warn ? 0.8 : 0.45);
+        ctx.fillStyle = hexA(r.warn ? WARN_COL : LANE_NUM_COL, r.warn ? 0.9 : 0.7);
         ctx.font = "10px monospace";
         ctx.textAlign = "left";
         ctx.fillText(String(i).padStart(2, "0"), 2, ry);
@@ -155,10 +160,10 @@ export function SimCanvas({
         }
 
         // track baseline
-        ctx.fillStyle = held ? hexA("#9aa0c4", 0.1) : hexA("#ffffff", 0.05);
+        ctx.fillStyle = held ? hexA(LANE_NUM_COL, 0.18) : hexA("#211E18", 0.08);
         ctx.fillRect(startX, ry, track, 1);
         // finish marker
-        ctx.fillStyle = hexA("#34f5a0", 0.4);
+        ctx.fillStyle = hexA(FINISH_COL, 0.55);
         ctx.fillRect(finishX, ly + 1, 1, Math.max(1, laneH - 2));
 
         // progress fill
@@ -176,7 +181,7 @@ export function SimCanvas({
         }
         ctx.fillStyle = r.cooldown ? hexA(col, 0.5) : col;
         ctx.fillRect(cx - cw, cyTop, cw, ch);
-        ctx.fillStyle = held ? "#7c819e" : lighten(col);
+        ctx.fillStyle = held ? "#8C8AA0" : lighten(col);
         ctx.fillRect(cx - 2, cyTop, 2, ch);
         if (held) {
           ctx.fillStyle = FAIL_COL;
@@ -184,7 +189,7 @@ export function SimCanvas({
         }
 
         // delivery counter
-        ctx.fillStyle = r.count > 0 ? hexA("#e7eaf6", 0.85) : hexA("#5c6390", 0.7);
+        ctx.fillStyle = r.count > 0 ? hexA(COUNT_COL, 0.85) : hexA(COUNT_DIM, 0.7);
         ctx.font = "11px monospace";
         ctx.textAlign = "left";
         ctx.fillText(String(r.count), finishX + 6, ry);
@@ -192,7 +197,7 @@ export function SimCanvas({
 
       // hovered lane
       if (hoverRef.current >= 0) {
-        ctx.fillStyle = "rgba(63,220,255,0.07)";
+        ctx.fillStyle = "rgba(90,74,140,0.07)";
         ctx.fillRect(NUM_GUTTER, hoverRef.current * laneH, W - NUM_GUTTER, laneH);
       }
 
@@ -216,7 +221,7 @@ export function SimCanvas({
         `<div class="tt-row">progress <b>${Math.round(r.progress * 100)}%</b></div>` +
         `<div class="tt-row">speed <b>${r.speedPct}%</b>${r.multiplier !== 1 ? ` <span style="color:var(--neon-amber)">(×${r.multiplier.toFixed(2)})</span>` : ""}</div>` +
         `<div class="tt-row">delivered <b>${r.count}</b></div>` +
-        (r.warn ? `<div class="tt-row"><b style="color:#ffd23f">▲ WARNING · late</b></div>` : "") +
+        (r.warn ? `<div class="tt-row"><b style="color:var(--neon-amber)">▲ WARNING · late</b></div>` : "") +
         (r.status === "HELD" ? `<div class="tt-row"><b style="color:var(--neon-red)">ON HOLD</b></div>` : "") +
         (r.influences.length ? `<div class="tt-row" style="margin-top:4px">${r.influences.map((a) => `<span style="color:${a.color}">◉ ${a.name}</span>`).join("<br>")}</div>` : "");
       tip.style.display = "block";

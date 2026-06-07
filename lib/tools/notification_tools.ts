@@ -16,7 +16,7 @@ export const notificationEnqueue = defineTool({
   }),
   describe: (input) => `Queue ${input.channel} to ${input.to}.`,
   async execute(input, ctx) {
-    requireCapability(ctx, "comms");
+    requireCapability(ctx, "cx_systems");
     const msg = await prisma.outboundMessage.create({
       data: {
         agentId: ctx.actingAgent?.id ?? null,

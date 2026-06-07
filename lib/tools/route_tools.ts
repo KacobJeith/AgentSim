@@ -167,8 +167,10 @@ export const routeSetSpeed = defineTool({
     const { agentId, color } = actor(ctx);
     const idxs = world.resolveTargets(input.target);
     for (const i of idxs) {
-      if (input.multiplier === 0) world.applyHold(agentId ?? "manual", i, undefined, color);
-      else world.applySpeedEffect(agentId ?? "manual", i, input.multiplier, color);
+      // Absolute set: replace any prior speed effect so the new multiplier fully
+      // overwrites it. A multiplier of 0 is a recoverable stop (not a permanent
+      // hold) — a later set_speed/boost can always bring it back.
+      world.applySpeedEffect(agentId ?? "manual", i, input.multiplier, color, true);
       await recordIntervention({ agentId, ownerUserId: ctx.user.id, routeIndex: i, kind: "SET_SPEED", params: { multiplier: input.multiplier } });
     }
     return { ok: true, summary: `Set speed on ${idxs.length} route(s).`, data: { count: idxs.length } };
@@ -229,6 +231,27 @@ export const routeCancelRun = defineTool({
   },
 });
 
+export const routeClearFailure = defineTool({
+  name: "route_clear_failure",
+  description:
+    "Clear the failure flag a failed delivery left on routes. A failed route parks at the finish line and will NOT restart until its flag is cleared; clearing it lets the route's cooldown begin and the next run start.",
+  tier: "auto",
+  inputSchema: z.object({ target: targetSchema, note: z.string().max(200).optional() }),
+  describe: (input) => `Clear failure flag on ${prettyTarget(input.target)}.`,
+  async execute(input, ctx) {
+    requireCapability(ctx, "route_write");
+    const { agentId } = actor(ctx);
+    const idxs = world.resolveTargets(input.target);
+    let cleared = 0;
+    for (const i of idxs) {
+      if (!world.clearFailure(agentId ?? "manual", i)) continue; // skip routes with no raised flag
+      cleared++;
+      await recordIntervention({ agentId, ownerUserId: ctx.user.id, routeIndex: i, kind: "CLEAR_FAILURE", params: { note: input.note } });
+    }
+    return { ok: true, summary: `Cleared failure flag on ${cleared} route(s).`, data: { count: cleared } };
+  },
+});
+
 // ── adversarial injection (inject capability — ADMIN) ────────────────────────
 export const routeBlockage = defineTool({
   name: "route_blockage",
@@ -279,6 +302,7 @@ export const routeTools = {
   route_hold: routeHold,
   route_release: routeRelease,
   route_cancel_run: routeCancelRun,
+  route_clear_failure: routeClearFailure,
   route_blockage: routeBlockage,
   inject_failure: injectFailure,
 };

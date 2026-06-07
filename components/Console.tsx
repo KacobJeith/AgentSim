@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useSimState } from "@/hooks/useSimState";
 import { useActivity } from "@/hooks/useActivity";
 import { SimCanvas } from "./SimCanvas";
@@ -12,6 +13,7 @@ import type { AgentListItem } from "@/lib/api/agents";
 type Persona = { id: string; name: string | null; role: string; color: string };
 
 export default function Console() {
+  const router = useRouter();
   const { snap, ref } = useSimState();
   const { lines, outbox, clear } = useActivity();
 
@@ -23,7 +25,7 @@ export default function Console() {
   const [paused, setPaused] = useState(false);
   const [speedMul, setSpeedMul] = useState(1);
 
-  const [palette, setPalette] = useState("midnight");
+  const [palette, setPalette] = useState("paper");
   const [laneCount, setLaneCount] = useState(64);
   const [showTabs, setShowTabs] = useState(true);
 
@@ -65,17 +67,25 @@ export default function Console() {
 
   const control = (body: Record<string, unknown>) => fetch("/api/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
+  // Persona chips now filter the agent list to a single author. Clicking the
+  // active chip again clears the filter. Selecting one also makes it the active
+  // identity for "chat with sim".
   const pickPersona = async (p: Persona) => {
-    setActivePersonaId(p.id);
-    await fetch("/api/personas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: p.id }) });
+    const next = p.id === activePersonaId ? null : p.id;
+    setActivePersonaId(next);
+    if (next) await fetch("/api/personas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: p.id }) });
   };
 
-  const newAgent = async () => {
-    const res = await fetch("/api/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "new" }) });
+  // Open the active persona's persistent "chat with the sim" thread.
+  const openSimChat = async () => {
+    const res = await fetch("/api/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "sim_chat" }) });
     if (!res.ok) return;
     const data = await res.json();
     setOpen({ conversationId: data.conversationId, persona: data.persona });
   };
+
+  // Agent building lives in the Agent Builder; route there.
+  const addAgent = () => router.push("/builder");
 
   const openAgent = (a: AgentListItem) => {
     setOpen({ conversationId: a.conversationId, persona: { id: "", name: a.ownerName, role: a.ownerRole, color: a.color } });
@@ -92,6 +102,13 @@ export default function Console() {
     refetchAgents();
   };
 
+  const deleteAgent = async (a: AgentListItem) => {
+    if (!confirm(`Delete "${a.name}"? This permanently removes the agent and its build conversation. This can't be undone.`)) return;
+    await fetch("/api/agents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete", agentId: a.id }) });
+    setOpen(null);
+    refetchAgents();
+  };
+
   const setSpeed = (m: number) => {
     setSpeedMul(m);
     control({ speedMul: m });
@@ -100,6 +117,10 @@ export default function Console() {
     const p = !paused;
     setPaused(p);
     control({ paused: p });
+  };
+  const restartSim = () => {
+    if (!confirm("Restart the sim? Routes and metrics reset to a fresh start. Your agents stay deployed.")) return;
+    control({ restart: true });
   };
   const onLaneCount = (n: number) => {
     setLaneCount(n);
@@ -110,6 +131,8 @@ export default function Console() {
   const spPct = Math.round(m.avgSpeed * 100);
   const spClass = spPct > 75 ? "good" : spPct > 45 ? "warn" : "bad";
   const activeAgent = open ? agents.find((a) => a.conversationId === open.conversationId) : undefined;
+  const activePersona = personas.find((p) => p.id === activePersonaId);
+  const visibleAgents = activePersona ? agents.filter((a) => a.ownerRole === activePersona.role) : agents;
 
   return (
     <div id="app">
@@ -136,6 +159,7 @@ export default function Console() {
             ))}
           </div>
           <button className={"icon-btn" + (paused ? " play" : "")} onClick={togglePlay} title={paused ? "Resume" : "Pause"}>{paused ? "▶" : "⏸"}</button>
+          <button className="icon-btn restart" onClick={restartSim} title="Restart sim — resets routes &amp; metrics, keeps agents">↻</button>
         </div>
       </header>
 
@@ -143,25 +167,30 @@ export default function Console() {
       <aside className="nav">
         <div className="nav-head">
           <div className="nav-title pixel">AGENT <span>NAV</span></div>
-          <div className="count-badge">{agents.length}</div>
+          <div className="count-badge">{visibleAgents.length}</div>
         </div>
         <div className="persona-wrap">
-          <div className="persona-label">Compose as</div>
           <div className="persona-bar">
             {personas.map((p) => (
-              <button key={p.id} className={"persona" + (p.id === activePersonaId ? " active" : "")} style={{ ["--pc" as string]: p.color }} onClick={() => pickPersona(p)} title={`Compose as ${p.name} · ${roleLabel(p.role)}`}>
+              <button key={p.id} className={"persona" + (p.id === activePersonaId ? " active" : "")} style={{ ["--pc" as string]: p.color }} onClick={() => pickPersona(p)} title={p.id === activePersonaId ? `Showing ${p.name}'s agents — click to clear filter` : `Show only ${p.name}'s agents · ${roleLabel(p.role)}`}>
                 <span className="persona-av">{(p.name ?? "?")[0]}</span>
                 <span className="persona-txt"><b>{p.name}</b><i>{roleLabel(p.role)}</i></span>
               </button>
             ))}
           </div>
         </div>
-        <button className="new-agent-btn" onClick={newAgent}>+ NEW AGENT</button>
+        <div className="nav-actions">
+          <button className="add-agent-btn" onClick={addAgent} title="Build a background agent in the Agent Builder">+ AGENT</button>
+        </div>
         <div className="thread-list">
-          {agents.length === 0 && (
-            <div className="empty-state"><span className="big">□</span>No agents yet.<br />Pick a persona above, then<br /><b style={{ color: "var(--neon-green)" }}>+ New agent</b> to brief one<br />in plain language.</div>
+          {visibleAgents.length === 0 && (
+            activePersona ? (
+              <div className="empty-state"><span className="big">□</span>No agents authored by<br /><b>{activePersona.name}</b> yet.<br />Click the chip again to<br />show all agents.</div>
+            ) : (
+              <div className="empty-state"><span className="big">□</span>No agents yet.<br />Pick a persona above, then<br /><b style={{ color: "var(--neon-green)" }}>+ Agent</b> to build one<br />in the Agent Builder.</div>
+            )
           )}
-          {agents.map((a) => (
+          {visibleAgents.map((a) => (
             <div key={a.id} className={"thread" + (a.enabled ? "" : " off")} style={{ ["--tc" as string]: a.color }}>
               <div className="thread-dot" onClick={() => openAgent(a)} />
               <div className="thread-body" onClick={() => openAgent(a)}>
@@ -175,6 +204,10 @@ export default function Console() {
           ))}
         </div>
 
+        <div className="nav-foot">
+          <button className="sim-chat-btn" onClick={openSimChat} title="Live chat with the sim — ask about routes or take action directly">CHAT WITH SIM</button>
+        </div>
+
         {open && (
           <ChatView
             conversationId={open.conversationId}
@@ -184,6 +217,8 @@ export default function Console() {
             onChanged={refetchAgents}
             onToggle={(enabled) => activeAgent && toggleAgent(activeAgent, enabled)}
             onDecommission={() => activeAgent && decommission(activeAgent)}
+            onDelete={() => activeAgent && deleteAgent(activeAgent)}
+            onEdit={activeAgent ? () => router.push("/builder?agent=" + activeAgent.id) : undefined}
           />
         )}
       </aside>
@@ -191,7 +226,6 @@ export default function Console() {
       {/* STAGE */}
       <main className="stage">
         <SimCanvas snapRef={ref} showTabs={showTabs} tooltipRef={tooltipRef} />
-        <div className="crt" />
         <div className="vignette" />
         <div className="edge-label depot">█ DEPOT</div>
         <div className="edge-label dest">DESTINATION █</div>

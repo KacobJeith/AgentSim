@@ -13,12 +13,12 @@ export function randomBaseSpeed(): number {
   return SPEED_MIN + Math.random() * (SPEED_MAX - SPEED_MIN);
 }
 
-// Speed-tier colors (prototype sim.js)
-export const COL_SLOW = "#ff9e3d";
-export const COL_MID = "#3fdcff";
-export const COL_FAST = "#34f5a0";
-export const WARN_COL = "#ffd23f";
-export const FAIL_COL = "#ff5b5b";
+// Speed-tier colors — harmonized with the editorial palette, tuned for the light stage.
+export const COL_SLOW = "#B5642C"; // burnt orange — running slow
+export const COL_MID = "#5A4A8C";  // violet accent — mid
+export const COL_FAST = "#2E7D58"; // green — running fast
+export const WARN_COL = "#A9761B"; // amber
+export const FAIL_COL = "#AF3A2C"; // red
 
 export function speedColor(effPerSec: number): string {
   const r = (effPerSec - SPEED_MIN) / Math.max(1e-6, SPEED_MAX - SPEED_MIN);
@@ -44,7 +44,8 @@ export type RouteSnapshot = {
   multiplier: number; // effective / base
   count: number; // deliveries this route (lifetime)
   warn: boolean;
-  failedFlash: boolean; // recently failed a delivery
+  failedFlash: boolean; // recently failed a delivery (transient red flash)
+  failHold: boolean; // failed and parked: awaiting an agent to clear the flag before it can restart
   touch: { color: string; at: number } | null; // last agent to act
   cooldown: boolean; // idle between runs (no active vehicle in the lane)
   influences: RouteInfluence[];

@@ -27,9 +27,9 @@ export function Tweaks({
       </div>
       <div className="twk-bd">
         <div className="twk-row">
-          <div className="lbl"><span>Console theme</span></div>
+          <div className="lbl"><span>Stage theme</span></div>
           <div className="twk-seg">
-            {["midnight", "signal", "ember"].map((p) => (
+            {["paper", "cool", "warm"].map((p) => (
               <button key={p} className={palette === p ? "on" : ""} onClick={() => setPalette(p)}>{p}</button>
             ))}
           </div>
@@ -40,7 +40,7 @@ export function Tweaks({
         </div>
         <div className="twk-toggle">
           <span>Show agent tabs</span>
-          <div className={"toggle" + (showTabs ? " on" : "")} style={{ ["--ac" as string]: "#3fdcff" }} onClick={() => setShowTabs(!showTabs)}><i /></div>
+          <div className={"toggle" + (showTabs ? " on" : "")} style={{ ["--ac" as string]: "var(--accent)" }} onClick={() => setShowTabs(!showTabs)}><i /></div>
         </div>
       </div>
     </div>
