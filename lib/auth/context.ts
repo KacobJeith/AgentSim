@@ -83,16 +83,18 @@ export type Capability =
   | "read"
   | "flag"
   | "route_write"
-  | "comms"
+  | "cx_systems"
   | "data_define"
   | "inject"
   | "agent_admin";
 
 const ROLE_CAPS: Record<AppRole, Capability[]> = {
-  ADMIN: ["read", "flag", "route_write", "comms", "data_define", "inject", "agent_admin"],
+  ADMIN: ["read", "flag", "route_write", "cx_systems", "data_define", "inject", "agent_admin"],
   OPS_MANAGER: ["read", "flag", "route_write", "data_define", "agent_admin"],
-  TRANSPORT_PLANNER: ["read", "flag", "route_write", "data_define"],
-  CX_LEAD: ["read", "flag", "comms"],
+  TRANSPORT_PLANNER: ["read", "flag", "route_write", "data_define", "inject"],
+  // CX writes to its own systems of record (Salesforce, NetSuite, Gmail) but is
+  // read-only on route management — no flag/route_write.
+  CX_LEAD: ["read", "cx_systems"],
 };
 
 export function hasCapability(ctx: AuthContext, cap: Capability): boolean {

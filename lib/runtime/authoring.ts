@@ -68,7 +68,7 @@ const ACTION_CAP: Record<AgentActionKind, Capability> = {
   cancel: "route_write",
   blockage: "inject",
   inject_failure: "inject",
-  notify: "comms",
+  notify: "cx_systems",
 };
 
 export type CompiledAgent = {
@@ -123,8 +123,12 @@ export function compileAgentSpec(flat: FlatAgentSpec): CompiledAgent {
   const triggerConfig: Record<string, unknown> = {};
   if (flat.triggerType === "MONITOR") {
     triggerConfig.condition = flat.condition ?? "pace_below";
-    triggerConfig.value = flat.value ?? (flat.condition === "slowest" ? 8 : 0.33);
-    triggerConfig.evalEveryMs = 1500;
+    triggerConfig.value =
+      flat.value ?? (flat.condition === "slowest" ? 8 : flat.condition === "random" ? 3 : 0.33);
+    // A MONITOR may run on an explicit cadence (everyMs, e.g. "every 30s"); honor
+    // it for any condition. Otherwise random uses a slower schedule-like default
+    // so it doesn't churn routes every tick, and the rest evaluate near-continuously.
+    triggerConfig.evalEveryMs = flat.everyMs ?? (flat.condition === "random" ? 15000 : 1500);
   } else if (flat.triggerType === "EVENT") {
     triggerConfig.onEvent = flat.onEvent ?? "FAILED";
   } else {

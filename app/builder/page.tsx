@@ -9,10 +9,14 @@ export const metadata: Metadata = {
 // from /public/agent-builder. We host it in a full-viewport iframe so its light
 // theme stays fully isolated from the sim's pixel-art global styles. It talks to
 // the same origin's /api/builder/* endpoints to draft plans and deploy agents.
-export default function BuilderPage() {
+// An optional ?agent=<id> is forwarded into the iframe so the builder can
+// re-open that deployed agent for editing.
+export default async function BuilderPage({ searchParams }: { searchParams: Promise<{ agent?: string }> }) {
+  const { agent } = await searchParams;
+  const src = agent ? `/agent-builder/index.html?agent=${encodeURIComponent(agent)}` : "/agent-builder/index.html";
   return (
     <iframe
-      src="/agent-builder/index.html"
+      src={src}
       title="Agent Builder"
       style={{
         position: "fixed",

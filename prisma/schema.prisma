@@ -192,6 +192,7 @@ model Agent {
   triggerType    TriggerType
   triggerConfig  Json
   spec           Json
+  plan           Json?
   capability     Capability  @default(READ)
   canDefineData  Boolean     @default(false)
   approvedAt     DateTime?

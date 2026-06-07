@@ -311,6 +311,7 @@ input, textarea { font-family:inherit; }
 /* ---- SEED empty state ---- */
 .seed-hero { padding:64px 0 0; text-align:left; animation:rise .5s; }
 .seed-kicker { font-size:12px; letter-spacing:1.5px; text-transform:uppercase; color:var(--accent); font-weight:700; }
+.hero-live { color:var(--ok); letter-spacing:.5px; }
 .seed-hero h1 {
   font-family:var(--serif); font-weight:500; font-size:40px; line-height:1.12;
   margin:16px 0 14px; letter-spacing:-.4px; color:var(--ink);

@@ -1,24 +1,18 @@
 /* ============================================================
    Agent Builder · data + LLM layer
-   Personas, tools (icons), permission model, plan drafting.
+   Real sim tool families, capability-based permissions, and the
+   dual-mode (ask | plan) conversation that backs the builder.
+   Grounded server-side via /api/builder/plan + /api/builder/context.
    ============================================================ */
 (function () {
 
 /* ---------------- TOOL ICONS (inline SVG) ---------------- */
 const ICONS = {
-  route_database: `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  telemetry: `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
     <ellipse cx="12" cy="5.4" rx="7.2" ry="3" fill="#7E6FB0"/>
     <path d="M4.8 5.4v5.2c0 1.66 3.22 3 7.2 3s7.2-1.34 7.2-3V5.4" stroke="#5A4A8C" stroke-width="1.6"/>
     <path d="M4.8 10.6v5.2c0 1.66 3.22 3 7.2 3s7.2-1.34 7.2-3v-5.2" stroke="#5A4A8C" stroke-width="1.6"/>
     <ellipse cx="12" cy="5.4" rx="7.2" ry="3" stroke="#5A4A8C" stroke-width="1.6"/></svg>`,
-  salesforce: `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M10.1 7.3a3.1 3.1 0 0 1 5.3.5 3.6 3.6 0 0 1 1.5-.32 3.65 3.65 0 0 1 .35 7.28c-.18.02-.36.03-.55.03H7.2A3.7 3.7 0 0 1 6 7.7a3.1 3.1 0 0 1 4.1-.4Z" fill="#1798C1"/>
-    <path d="M10.1 7.3a3.1 3.1 0 0 1 5.3.5 3.6 3.6 0 0 1 1.5-.32 3.65 3.65 0 0 1 .35 7.28c-.18.02-.36.03-.55.03H7.2A3.7 3.7 0 0 1 6 7.7" stroke="#fff" stroke-width=".6" opacity=".5"/></svg>`,
-  slack: `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M6.2 14.2a1.7 1.7 0 1 1-1.7-1.7h1.7v1.7Z" fill="#E01E5A"/><path d="M7.1 14.2a1.7 1.7 0 0 1 3.4 0v4.3a1.7 1.7 0 1 1-3.4 0v-4.3Z" fill="#E01E5A"/>
-    <path d="M9.8 6.2a1.7 1.7 0 1 1 1.7-1.7v1.7H9.8Z" fill="#36C5F0"/><path d="M9.8 7.1a1.7 1.7 0 0 1 0 3.4H5.5a1.7 1.7 0 1 1 0-3.4h4.3Z" fill="#36C5F0"/>
-    <path d="M17.8 9.8a1.7 1.7 0 1 1 1.7 1.7h-1.7V9.8Z" fill="#2EB67D"/><path d="M16.9 9.8a1.7 1.7 0 0 1-3.4 0V5.5a1.7 1.7 0 1 1 3.4 0v4.3Z" fill="#2EB67D"/>
-    <path d="M14.2 17.8a1.7 1.7 0 1 1-1.7 1.7v-1.7h1.7Z" fill="#ECB22E"/><path d="M14.2 16.9a1.7 1.7 0 0 1 0-3.4h4.3a1.7 1.7 0 1 1 0 3.4h-4.3Z" fill="#ECB22E"/></svg>`,
   bolt: `<svg viewBox="0 0 24 24" fill="none"><path d="M13 2 4.5 13.2h6.2L10 22l8.5-11.2h-6.2L13 2Z" fill="currentColor"/></svg>`,
   eye: `<svg viewBox="0 0 24 24" fill="none"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.8" stroke="currentColor" stroke-width="1.7"/></svg>`,
   pen: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 7l3 3" stroke="currentColor" stroke-width="1.7"/></svg>`,
@@ -26,195 +20,134 @@ const ICONS = {
   x: `<svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   lock: `<svg viewBox="0 0 24 24" fill="none"><rect x="5" y="10.5" width="14" height="9.5" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="1.7"/></svg>`,
   shield: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3 5 6v5.5c0 4.3 3 7.8 7 9.5 4-1.7 7-5.2 7-9.5V6l-7-3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 12l2 2 4-4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  netsuite: `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <rect x="3.5" y="4" width="17" height="16" rx="2" fill="#3A6FB0"/>
-    <path d="M7 16V8l5 5V8m0 8 5-5v5" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  email: `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <rect x="3" y="5.5" width="18" height="13" rx="2" fill="#C2553B"/>
-    <path d="M4.5 7.5 12 13l7.5-5.5" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  flag: `<svg viewBox="0 0 24 24" fill="none"><path d="M6 21V4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6 4.5h10.5l-2 3.5 2 3.5H6" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>`,
+  comms: `<svg viewBox="0 0 24 24" fill="none"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4 3.5V6a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.5 10h7M8.5 12.8h4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  inject: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5 21 19H3L12 3.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16.6" r="1" fill="currentColor"/></svg>`,
+  data: `<svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 12.5h8M8 16h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
 };
 
-/* ---------------- TOOLS ---------------- */
+/* ---------------- TOOL FAMILIES (the real sim action surface) ----------------
+   Each family maps to a runtime capability (mirrors lib/auth/context.ts). The
+   `read` family (fleet_telemetry) is always allowed; the rest are "writes" that
+   require the persona's role to hold the matching capability. */
 const TOOLS = {
-  route_database: { id:'route_database', label:'route_database', desc:'Internal route + driver telemetry store', icon:ICONS.route_database },
-  salesforce:     { id:'salesforce',     label:'salesforce',     desc:'System of record · assignments & driver status', icon:ICONS.salesforce },
-  slack:          { id:'slack',          label:'slack',          desc:'#ground-ops operations channel', icon:ICONS.slack },
-  netsuite:       { id:'netsuite',       label:'netsuite',       desc:'Finance system · cost centers & route P&L', icon:ICONS.netsuite },
-  email:          { id:'email',          label:'email',          desc:'Customer notifications · transactional mail', icon:ICONS.email },
+  fleet_telemetry: { id:'fleet_telemetry', label:'fleet_telemetry', cap:'read',        desc:'Live route + run telemetry — counts, pace, ETA, metrics', icon:ICONS.telemetry },
+  route_flags:     { id:'route_flags',     label:'route_flags',     cap:'flag',        desc:'Flag or warn a route so ground ops sees it (no dispatch change)', icon:ICONS.flag },
+  dispatch_control:{ id:'dispatch_control',label:'dispatch_control',cap:'route_write', desc:'Change a route in flight — boost, throttle, set speed, hold, release, cancel', icon:ICONS.bolt },
+  cx_systems:      { id:'cx_systems',      label:'cx_systems',      cap:'cx_systems',  desc:'Write to CX systems of record — Salesforce cases, NetSuite credits, Gmail to the customer', icon:ICONS.comms },
+  disruption:      { id:'disruption',      label:'disruption',      cap:'inject',      desc:'Inject a delivery failure or road blockage to stress-test the fleet', icon:ICONS.inject },
+  tracked_data:    { id:'tracked_data',    label:'tracked_data',    cap:'data_define', desc:'Define derived fields to track per run (e.g. projected vs estimated delivery)', icon:ICONS.data },
 };
+function familyAccess(id){ return (TOOLS[id] && TOOLS[id].cap === 'read') ? 'read' : 'write'; }
 
-/* ---------------- PERSONAS + permission scopes ---------------- */
-/* scopes: which {tool: [access...]} this role may automate without escalation */
+/* ---------------- PERSONAS + capabilities ----------------
+   `caps`: the runtime capabilities this role holds (mirrors ROLE_CAPS). */
 const PERSONAS = [
   {
     id:'cx', name:'Theo', role:'CX Lead', initials:'T', color:'#C2553B',
-    scope:'Customer experience · read-only into ops systems',
-    scopes:{ route_database:['read'], salesforce:['read'], slack:['read','write'], netsuite:['read'], email:['read','write'] },
+    scope:'Customer experience · writes to Salesforce, NetSuite & Gmail · read-only on routes',
+    caps:['read','cx_systems'],
   },
   {
     id:'ops', name:'Mara', role:'Ops Manager', initials:'M', color:'#2E7D58',
-    scope:'Ground operations · full write to assignments',
-    scopes:{ route_database:['read','write'], salesforce:['read','write'], slack:['read','write'], netsuite:['read'], email:['read','write'] },
+    scope:'Ground operations · full dispatch control + tracked data',
+    caps:['read','flag','route_write','data_define','agent_admin'],
   },
   {
     id:'planner', name:'Iris', role:'Transport Planner', initials:'I', color:'#2C6E8F',
-    scope:'Network planning · owns route assignments',
-    scopes:{ route_database:['read'], salesforce:['read','write'], slack:['read','write'], netsuite:['read','write'], email:['read'] },
+    scope:'Network planning · dispatch control + tracked data',
+    caps:['read','flag','route_write','data_define'],
   },
 ];
 const PBY = Object.fromEntries(PERSONAS.map(p => [p.id, p]));
+const CAP_LABEL = { read:'read telemetry', flag:'flag routes', route_write:'dispatch control', cx_systems:'CX systems (Salesforce · NetSuite · Gmail)', data_define:'tracked data', inject:'disruption', agent_admin:'agent admin' };
 
-/* session grants from a Platform admin: keys like "cx:salesforce" */
+/* session grants from a Platform admin: keys like "cx:dispatch_control" */
 const GRANTS = new Set();
 function grant(personaId, toolId){ GRANTS.add(`${personaId}:${toolId}`); }
 function isGranted(personaId, toolId){ return GRANTS.has(`${personaId}:${toolId}`); }
 
-/* Permission resolution for a (persona, tool, access) ------------- */
-function resolvePerm(personaId, toolId, access) {
+/* Permission resolution for a (persona, family) — capability semantics. The
+   `access` arg is advisory only; the family's capability decides. */
+function resolvePerm(personaId, toolId) {
   const p = PBY[personaId];
-  const allowed = (p.scopes[toolId] || []).includes(access);
-  if (access === 'read') {
-    return { state:'ok', label:'Allowed', reason:`${p.role} has read access to ${toolId}.` };
+  const fam = TOOLS[toolId] || TOOLS.fleet_telemetry;
+  if (fam.cap === 'read') {
+    return { state:'ok', label:'Allowed', reason:`${p.role} always has read access to ${fam.label}.` };
   }
-  if (allowed) {
-    return { state:'ok', label:'Allowed', reason:`${p.role} is cleared to write to ${toolId} — granted by your platform role.` };
+  if (p.caps.includes(fam.cap)) {
+    return { state:'ok', label:'Allowed', reason:`${p.role} holds the ${CAP_LABEL[fam.cap]} capability — cleared for ${fam.label}.` };
   }
   if (isGranted(personaId, toolId)) {
-    return { state:'ok', label:'Approved', reason:`Write to ${toolId} was granted to ${p.name} by a Platform admin for this agent.` };
+    return { state:'ok', label:'Approved', reason:`${CAP_LABEL[fam.cap]} on ${fam.label} was granted to ${p.name} by a Platform admin for this agent.` };
   }
-  // write, not in scope -> needs approval
   return {
     state:'bad', label:'Needs approval',
-    reason:`${p.role} can read ${toolId} but isn't cleared to write to it. A Platform admin must grant this scope before the agent can go live.`,
+    reason:`${p.role} isn't cleared for ${CAP_LABEL[fam.cap]} (${fam.label}). A Platform admin must grant it before the agent can go live.`,
   };
 }
 
-/* ---------------- FALLBACK PLAN (anchor use case) ---------------- */
-/* Used when window.llm is unavailable, and as the deterministic
-   demo spine. Reassign a late route to a faster driver. */
-function fallbackPlan() {
-  return {
-    name: 'Late-Route Recovery',
-    summary: 'When a route falls behind its committed ETA, find a faster nearby driver, reassign the route, mark the driver expedited, and tell ground ops — automatically.',
-    trigger: {
-      text: 'A live route\u2019s projected ETA slips more than 20 minutes past its committed delivery window, and the delay has held for 2 consecutive telemetry pings (≈4 min).',
-      tool: 'route_database', access: 'read',
-    },
-    steps: [
-      { title:'Read the late route and rank recovery drivers',
-        detail:'Pull the affected route, its remaining stops, and on-shift drivers within 6 miles. Rank candidates by projected recovery time and current load.',
-        tool:'route_database', access:'read' },
-      { title:'Reassign the route to the best-fit driver',
-        detail:'Write the new assignment to the route\u2019s record so dispatch, the driver app, and customer ETAs all update from one source of truth.',
-        tool:'salesforce', access:'write' },
-      { title:'Update the new driver\u2019s status to EXPEDITED',
-        detail:'Flip the driver\u2019s status field so routing, pay, and the live map reflect that they\u2019re on a recovery run.',
-        tool:'salesforce', access:'write' },
-      { title:'Notify ground ops in #ground-ops',
-        detail:'Post a structured handoff — old driver, new driver, route, recovered ETA — so a human can see and override within a 90-second window.',
-        tool:'slack', access:'write' },
-    ],
-    guardrails: [
-      'Never reassigns more than 3 routes from the same driver in one hour without a human in the loop.',
-      'Only reassigns to drivers whose shift has ≥45 minutes remaining.',
-      'Every write is logged with a reversible undo token; ground ops can roll back any action for 30 minutes.',
-    ],
-    wontdo: [
-      'Won\u2019t contact customers directly or change delivery promises.',
-      'Won\u2019t move a route across depots or onto an off-shift driver.',
-    ],
-  };
-}
-
-/* keyword-aware fallback redraft: applies the gist of comments */
-function fallbackRedraft(plan, comments) {
-  const next = JSON.parse(JSON.stringify(plan));
-  const all = comments.map(c => (c.note || '').toLowerCase()).join(' ');
-  if (/\b(15|fifteen)\b/.test(all)) {
-    next.trigger.text = next.trigger.text.replace(/20 minutes/, '15 minutes');
+/* ---------------- LLM CONVERSATION (genuinely model-driven) ----------------
+   converse(history, personaId) → { mode:'ask'|'plan'|'error', reply, plan? }.
+   Posts the full chat history to the Gemini-backed endpoint and parses the
+   dual-mode JSON. There is deliberately NO scripted/templated fallback: if the
+   model is unreachable or returns nothing usable we return mode:'error' so the
+   caller can keep the current plan intact instead of clobbering it with a canned
+   one. Every plan the user sees comes from the model reasoning about THIS
+   conversation. */
+async function converse(history, personaId) {
+  if (!(window.llm && window.llm.complete)) {
+    return { mode:'error', reply:'I can\u2019t reach the planning model right now \u2014 your current plan is untouched. Please try again in a moment.' };
   }
-  if (/(approval|human|review|confirm|sign.?off)/.test(all)) {
-    if (!next.steps.some(s => /approval/i.test(s.title))) {
-      next.steps.splice(1, 0, {
-        title:'Pause for ground-ops approval', 
-        detail:'Hold the reassignment and request a one-tap approval from the on-call ops lead before any write. Auto-expires to "no action" after 5 minutes.',
-        tool:'slack', access:'write',
-      });
+  try {
+    const out = await Promise.race([
+      window.llm.complete({ messages: history, personaId }),
+      new Promise((_, r) => setTimeout(() => r(new Error('timeout')), 30000)),
+    ]);
+    const j = extractJSON(out);
+    if (j && (j.mode || j.reply || j.plan)) {
+      const mode = j.mode === 'plan' || (j.plan && j.plan.steps && j.plan.steps.length) ? 'plan' : 'ask';
+      if (mode === 'plan') return { mode:'plan', reply:String(j.reply || 'Here\u2019s the updated plan.'), plan:normalize(j.plan || j) };
+      return { mode:'ask', reply:String(j.reply || 'Tell me a bit more about what you\u2019d like the agent to do.') };
     }
-  }
-  if (/(text|sms|notify driver|message the driver|call the driver)/.test(all)) {
-    next.steps.push({
-      title:'Notify the affected drivers',
-      detail:'Send both the old and new driver a short status note so the handoff isn\u2019t a surprise.',
-      tool:'slack', access:'write',
-    });
-  }
-  if (/(45|forty.?five|shift)/.test(all)) {
-    // tighten guardrail already present — nudge wording
-    next.guardrails[1] = 'Only reassigns to drivers whose shift has ≥60 minutes remaining.';
-  }
-  next._redrafted = true;
-  return next;
+  } catch (e) { /* fall through to an honest error */ }
+  return { mode:'error', reply:'I had trouble drafting that just now \u2014 your current plan is untouched. Try sending that again.' };
 }
 
-/* ---------------- LLM CALLS ---------------- */
-const SYS_CONTEXT = `You design automation plans for a logistics fleet operator. A non-engineer is building an action-taking agent that writes into systems of record. Available tools and access levels:
-- route_database (read): internal route + driver telemetry.
-- salesforce (write/read): system of record for route assignments and driver status.
-- slack (write/read): the #ground-ops channel.
-- netsuite (write/read): finance system for cost centers and route P&L.
-- email (write/read): transactional customer notifications.
-Keep it grounded, safe, and concrete. Prefer the fewest steps that do the job.`;
-
-const SCHEMA = `Return MINIFIED JSON ONLY, no prose, exactly this shape:
-{"name":"<3-4 word agent name>","summary":"<1 sentence, plain language>","trigger":{"text":"<when it fires; concrete thresholds>","tool":"route_database","access":"read"},"steps":[{"title":"<imperative, <8 words>","detail":"<1-2 sentences, plain language>","tool":"route_database|salesforce|slack|netsuite|email","access":"read|write"}],"guardrails":["<short rule>"],"wontdo":["<short boundary>"]}
-Rules: 3-5 steps max. Use only the listed tools. "write" only for salesforce/slack/netsuite/email. 2-3 guardrails, 2 wontdo items. No markdown, no backticks.`;
-
-async function draftPlan(seedText) {
-  if (window.llm && window.llm.complete) {
-    try {
-      const out = await Promise.race([
-        window.llm.complete({ messages: [{ role:'user', content:
-          `${SYS_CONTEXT}\n\nThe builder wrote:\n"${seedText}"\n\n${SCHEMA}` }] }),
-        new Promise((_, r) => setTimeout(() => r(new Error('t')), 16000)),
-      ]);
-      const j = extractJSON(out);
-      if (j && j.steps && j.steps.length) return normalize(j);
-    } catch (e) { /* fall through */ }
-  }
-  return fallbackPlan();
-}
-
-async function redraftPlan(plan, comments) {
-  if (window.llm && window.llm.complete) {
-    try {
-      const slim = { name:plan.name, summary:plan.summary, trigger:plan.trigger,
-        steps:plan.steps.map(s => ({ title:s.title, detail:s.detail, tool:s.tool, access:s.access })),
-        guardrails:plan.guardrails, wontdo:plan.wontdo };
-      const fb = comments.map((c,i) => `${i+1}. On "${c.quote}": ${c.note}`).join('\n');
-      const out = await Promise.race([
-        window.llm.complete({ messages: [{ role:'user', content:
-          `${SYS_CONTEXT}\n\nHere is the current plan as JSON:\n${JSON.stringify(slim)}\n\nThe builder left this feedback on specific passages:\n${fb}\n\nRevise the plan to address every comment. Keep what wasn't mentioned. ${SCHEMA}` }] }),
-        new Promise((_, r) => setTimeout(() => r(new Error('t')), 16000)),
-      ]);
-      const j = extractJSON(out);
-      if (j && j.steps && j.steps.length) { const n = normalize(j); n._redrafted = true; return n; }
-    } catch (e) { /* fall through */ }
-  }
-  return fallbackRedraft(plan, comments);
-}
-
+/* ---------------- normalization ---------------- */
+const ACTIONS = ['flag','warn','boost','throttle','set_speed','hold','release','cancel','blockage','inject_failure','notify'];
 function normalize(j) {
-  const ok = id => TOOLS[id] ? id : 'route_database';
-  j.trigger = j.trigger || { text:'', tool:'route_database', access:'read' };
-  j.trigger.tool = ok(j.trigger.tool); j.trigger.access = j.trigger.access === 'write' ? 'write' : 'read';
-  j.steps = (j.steps || []).slice(0, 5).map(s => ({
-    title:String(s.title||'Step'), detail:String(s.detail||''),
-    tool:ok(s.tool), access: (s.access === 'write' && s.tool !== 'route_database') ? 'write' : 'read',
-  }));
+  j = j || {};
+  const okTool = id => TOOLS[id] ? id : 'fleet_telemetry';
+  j.name = String(j.name || 'New Agent');
+  j.summary = String(j.summary || '');
+
+  // machine block (trust LLM intent; clamp to known shapes)
+  const a = j.agent || {};
+  j.agent = {
+    triggerType: ['MONITOR','EVENT','SCHEDULE'].includes(a.triggerType) ? a.triggerType : 'MONITOR',
+    action: ACTIONS.includes(a.action) ? a.action : undefined,
+    condition: a.condition, value: typeof a.value === 'number' ? a.value : undefined,
+    onEvent: ['FAILED','LATE','BLOCKED'].includes(a.onEvent) ? a.onEvent : undefined,
+    everyMs: typeof a.everyMs === 'number' ? a.everyMs : undefined,
+    count: typeof a.count === 'number' ? a.count : undefined,
+    factor: typeof a.factor === 'number' ? a.factor : undefined,
+    channel: ['SMS','EMAIL'].includes(a.channel) ? a.channel : undefined,
+  };
+
+  j.trigger = j.trigger || { text:'', tool:'fleet_telemetry', access:'read' };
+  j.trigger.tool = okTool(j.trigger.tool);
+  j.trigger.access = familyAccess(j.trigger.tool);
+  j.trigger.text = String(j.trigger.text || '');
+
+  j.steps = (j.steps || []).slice(0, 5).map(s => {
+    const tool = okTool(s.tool);
+    return { title:String(s.title || 'Step'), detail:String(s.detail || ''), tool, access:familyAccess(tool) };
+  });
+  if (!j.steps.length) j.steps = [{ title:'Read live telemetry', detail:'Read the live fleet state.', tool:'fleet_telemetry', access:'read' }];
+
   j.guardrails = (j.guardrails || []).slice(0, 4).map(String);
   j.wontdo = (j.wontdo || []).slice(0, 3).map(String);
-  j.name = String(j.name || 'New Agent'); j.summary = String(j.summary || '');
   return j;
 }
 
@@ -222,27 +155,21 @@ function extractJSON(s) {
   if (!s) return null;
   try { return JSON.parse(s); } catch (e) {}
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b+1)); } catch (e) {} }
+  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch (e) {} }
   return null;
 }
 
-/* compute the per-tool roll-up for a plan + persona */
+/* compute the per-family roll-up for a plan + persona (access from the family) */
 function planTools(plan, personaId) {
   const seen = new Map();
-  const add = (tool, access) => {
-    const cur = seen.get(tool);
-    // write dominates read for display
-    if (!cur || (access === 'write' && cur.access === 'read')) {
-      seen.set(tool, { tool, access, perm: resolvePerm(personaId, tool, access) });
-    }
-  };
-  add(plan.trigger.tool, plan.trigger.access);
-  plan.steps.forEach(s => add(s.tool, s.access));
+  const add = (tool) => { if (!seen.has(tool)) seen.set(tool, { tool, access:familyAccess(tool), perm:resolvePerm(personaId, tool) }); };
+  if (plan.trigger) add(plan.trigger.tool);
+  (plan.steps || []).forEach(s => add(s.tool));
   return [...seen.values()];
 }
 
 window.BD = {
-  ICONS, TOOLS, PERSONAS, PBY, resolvePerm, grant, isGranted,
-  draftPlan, redraftPlan, fallbackPlan, planTools,
+  ICONS, TOOLS, PERSONAS, PBY, familyAccess, resolvePerm, grant, isGranted,
+  converse, planTools, normalize, extractJSON,
 };
 })();

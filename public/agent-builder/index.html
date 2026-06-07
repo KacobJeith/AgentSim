@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="builder.css?v=1" />
+<link rel="stylesheet" href="builder.css?v=6" />
 </head>
 <body>
 <div id="app">
@@ -69,17 +69,18 @@
   </div>
 </div>
 
-<!-- LLM bridge: window.llm.complete lets the builder's plan drafting call the
-     app's own /api/builder/plan endpoint (Gemini-backed). Returns "" on any
-     failure so the deterministic in-browser fallback plan takes over. -->
+<!-- LLM bridge: window.llm.complete lets the builder's conversation call the
+     app's own /api/builder/plan endpoint (Gemini-backed, grounded in the live
+     fleet). Forwards the active persona so the system prompt is persona-scoped.
+     Returns "" on any failure so the deterministic in-browser fallback takes over. -->
 <script>
 window.llm = {
-  async complete({ messages }) {
+  async complete({ messages, personaId }) {
     try {
       const res = await fetch("/api/builder/plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages }),
+        body: JSON.stringify({ messages, personaId: personaId || "cx" }),
       });
       if (!res.ok) return "";
       const data = await res.json();
@@ -91,9 +92,9 @@ window.llm = {
 };
 </script>
 
-<script src="builder-data.js?v=1"></script>
-<script src="builder-plan.js?v=1"></script>
-<script src="builder-test.js?v=1"></script>
-<script src="builder-app.js?v=1"></script>
+<script src="builder-data.js?v=6"></script>
+<script src="builder-plan.js?v=6"></script>
+<script src="builder-test.js?v=6"></script>
+<script src="builder-app.js?v=6"></script>
 </body>
 </html>

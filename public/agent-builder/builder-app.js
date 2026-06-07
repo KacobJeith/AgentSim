@@ -1,13 +1,14 @@
 /* ============================================================
    Agent Builder · app orchestration
-   Stage machine (seed → plan → test → deploy → live),
-   chat, persona governance, and the deploy roll-up gate.
+   Conversational stage machine (seed → plan → test → deploy → live),
+   grounded in the live fleet, persona governance, and the deploy gate.
    ============================================================ */
 (function () {
-const { ICONS, TOOLS, PERSONAS, PBY, resolvePerm, grant, planTools, draftPlan, redraftPlan } = window.BD;
+const { ICONS, TOOLS, PERSONAS, PBY, resolvePerm, grant, planTools, converse, normalize } = window.BD;
 const $ = s => document.querySelector(s);
 const el = (t,c,h) => { const e=document.createElement(t); if(c)e.className=c; if(h!=null)e.innerHTML=h; return e; };
 const esc = s => (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const stripHtml = s => (s||'').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"');
 
 const ORDER = ['seed','plan','test','deploy'];
 const STAGE_LABEL = { seed:'Seed', plan:'Plan', test:'Test', deploy:'Deploy' };
@@ -18,6 +19,10 @@ let plan = null;
 let busy = false;
 let agentId = 'AGT-' + Math.floor(2200 + Math.random()*700);
 let deployResult = null;   // server response from /api/builder/deploy
+let history = [];          // [{role:'user'|'assistant', content}] sent to the LLM
+let ctx = null;            // live fleet summary from /api/builder/context
+let editingConversationId = null; // set when re-opening a deployed agent (redeploy in place)
+let editingAgentDbId = null;
 
 /* ---------------- HEADER: stages ---------------- */
 function renderStages(){
@@ -92,18 +97,19 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------------- SEED stage ---------------- */
 const SEEDS = [
-  { t:'Recover a late route', s:'When a route falls behind, reassign it to a faster nearby driver and tell ground ops.' },
-  { t:'Cover an offline driver', s:'If a driver goes offline mid-route, hand their remaining stops to the closest available driver and update status.' },
-  { t:'Expedite at-risk deliveries', s:'Reassign the most at-risk routes to faster drivers, mark them expedited, and post the handoff to ground ops.' },
+  { t:'Flag behind-pace routes', s:'Watch the fleet and flag any route whose pace drops below 45% so ground ops sees it early.' },
+  { t:'Text customers on failure', s:'When a delivery fails, send the customer an SMS with the new status.' },
+  { t:'Recover late routes', s:'When a route falls behind, reassign it to a faster driver to recover the ETA.' },
+  { t:'Stress-test the fleet', s:'On a schedule, inject delivery failures on a few random routes to see how the fleet copes.' },
 ];
 function renderSeedHero(){
   planMode(false);
   const w = $('#workInner');
   w.innerHTML =
     `<div class="seed-hero">
-       <div class="seed-kicker">Agent Builder</div>
-       <h1>Build an agent that<br><em>acts on your operation</em>.</h1>
-       <p class="lede">Describe the job in plain language. I'll draft a plan you can read, comment on, and test — then you decide when it goes live. Identity, audit, and rollback are handled for you.</p>
+       <div class="seed-kicker">Agent Builder${heroStat()}</div>
+       <h1>Build an agent that<br><em>acts on your fleet</em>.</h1>
+       <p class="lede">Describe the job in plain language. I'm watching the live fleet, so I can ground the plan in real routes — you read it, comment, and test before it goes live. Identity, audit, and rollback are handled for you.</p>
        <div class="seed-flow">
          <span class="sf-step"><span class="n">1</span>Seed the idea</span>
          ${arrow()}<span class="sf-step"><span class="n">2</span>Review the plan</span>
@@ -111,6 +117,11 @@ function renderSeedHero(){
          ${arrow()}<span class="sf-step"><span class="n">4</span>Deploy</span>
        </div>
      </div>`;
+}
+function heroStat(){
+  if (!ctx || !ctx.laneCount) return '';
+  const slow = (ctx.slowest || []).filter(r => r.pct < 60).length;
+  return ` · <span class="hero-live">${ctx.laneCount} routes live${slow ? ` · ${slow} running slow` : ''}</span>`;
 }
 function arrow(){ return `<svg viewBox="0 0 24 24" fill="none"><path d="M5 12h13M13 6l6 6-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`; }
 
@@ -130,47 +141,61 @@ function submitText(text){
   text = (text||'').trim();
   if (!text || busy) return;
   addMsg('user', esc(text));
-  if (stage === 'seed') handleSeed(text);
-  else if (stage === 'plan') handlePlanMessage(text);
+  if (stage === 'seed' || stage === 'plan') handleTurn(text);
   else addMsg('assistant', stageNudge());
 }
 function stageNudge(){
-  if (stage === 'test') return `I'm running the agent against sandboxed systems right now — hang tight, the results are streaming on the right.`;
-  if (stage === 'deploy') return `We're at the final gate. Review what the agent is allowed to write on the right, then deploy when you're ready.`;
+  if (stage === 'test') return `I'm dry-running the agent against the live fleet right now — hang tight, the results are streaming on the right.`;
+  if (stage === 'deploy') return `We're at the final gate. Review what the agent is allowed to do on the right, then deploy when you're ready.`;
   return `Your agent is live. Open the <b>Fleet sim</b> to watch it work, or start another build.`;
 }
 
-async function handleSeed(text){
+/* ---------------- conversational turn (ask | plan) ---------------- */
+async function handleTurn(text){
   busy = true; setComposer(false);
   document.querySelectorAll('.seed-chips').forEach(n => n.remove());
+  history.push({ role:'user', content:text });
   typing();
-  plan = await draftPlan(text);
-  await wait(380);
+  const res = await converse(history, persona.id);
+  await wait(320);
   untype();
-  stage = 'plan'; renderStages();
-  const tools = planTools(plan, persona.id);
-  const blocked = tools.filter(t => t.perm.state === 'bad');
-  const writeTools = tools.filter(t => t.access === 'write').map(t => `<code>${t.tool}</code>`);
-  addMsg('assistant',
-    `<p>Here's how I'd build <b>${esc(plan.name)}</b>. It watches <code>route_database</code>, and when a route slips it writes the fix into ${writeTools.join(' and ') || 'your systems'} and notifies ground ops.</p>
-     <p>The full plan is on the right — <b>highlight any line to comment</b>, and I'll redraft.</p>`);
-  if (blocked.length){
-    chatEvent('warn',
-      `As <b>${esc(persona.name)}</b> (${esc(persona.role)}) you can read everything, but writing to <b>${esc(blocked[0].tool)}</b> needs a Platform admin's sign-off. I've flagged it on each step — you can request approval at the deploy gate.`);
+
+  if (res.mode === 'error'){
+    history.pop();   // drop the user turn so a retry re-sends cleanly; keep the plan as-is
+    chatEvent('warn', res.reply || 'I couldn\u2019t reach the planning model. Your current plan is untouched \u2014 try that again.');
+    busy = false; setComposer(true);
+    return;
   }
-  window.PLAN.mount($('#workInner'), plan, persona, { onApprove: handleApprove, onSubmitFeedback: handleSubmitFeedback });
-  planMode(true);
+
+  history.push({ role:'assistant', content: stripHtml(res.reply) });
+
+  if (res.mode === 'ask' || !res.plan){
+    addMsg('assistant', `<p>${res.reply}</p>`);
+    busy = false; setComposer(true);
+    return;
+  }
+
+  // plan mode — set/replace the plan and (re)mount the doc
+  const firstPlan = !plan;
+  plan = res.plan;
+  if (stage === 'seed'){ stage = 'plan'; renderStages(); }
+  addMsg('assistant', `<p>${res.reply}</p>${firstPlan ? `<p>The full plan is on the right — <b>highlight any line to comment</b>, and I'll redraft.</p>` : ''}`);
+  flagBlockedCaps();
+  if (firstPlan){
+    window.PLAN.mount($('#workInner'), plan, persona, { onApprove: handleApprove, onSubmitFeedback: handleSubmitFeedback });
+    planMode(true);
+  } else {
+    window.PLAN.update(plan, persona);
+  }
   busy = false; setComposer(true);
 }
 
-async function handlePlanMessage(text){
-  busy = true; setComposer(false);
-  typing();
-  plan = await redraftPlan(plan, [{ quote:'(overall direction)', note:text }]);
-  await wait(360); untype();
-  addMsg('assistant', `<p>Updated the plan to reflect that. Take another look on the right — comment again if anything's still off, or approve it to build.</p>`);
-  window.PLAN.update(plan, persona);
-  busy = false; setComposer(true);
+function flagBlockedCaps(){
+  const blocked = planTools(plan, persona.id).filter(t => t.perm.state === 'bad');
+  if (blocked.length){
+    chatEvent('warn',
+      `As <b>${esc(persona.name)}</b> (${esc(persona.role)}), <b>${esc(TOOLS[blocked[0].tool].label)}</b> needs a Platform admin's sign-off. I've flagged it on each step — you can request approval at the deploy gate.`);
+  }
 }
 
 async function handleSubmitFeedback(comments){
@@ -181,12 +206,29 @@ async function handleSubmitFeedback(comments){
   const list = (noted.length ? noted : comments).slice(0,3)
     .map(c => `<p>“${esc((c.note||c.quote).slice(0,90))}”</p>`).join('');
   addMsg('user', `<b style="font-weight:700">${comments.length} comment${comments.length>1?'s':''} on the plan</b>${list}`);
+  // synthesize a feedback message carrying the current plan + the notes
+  const fb = comments.map((c,i) => `${i+1}. On "${c.quote}": ${c.note || '(revise this)'}`).join('\n');
+  history.push({ role:'user', content:`Revise the current plan to address this feedback, keeping what wasn't mentioned:\n${fb}\n\nCurrent plan: ${JSON.stringify(slimPlan(plan))}` });
   typing();
-  plan = await redraftPlan(plan, comments);
-  await wait(420); untype();
-  addMsg('assistant', `<p>Reworked the plan around your notes. The changed sections are live on the right — the file's marked <b>edited</b>. Comment again, or approve to build and test.</p>`);
-  window.PLAN.update(plan, persona);
+  const res = await converse(history, persona.id);
+  await wait(380); untype();
+
+  if (res.mode === 'error'){
+    history.pop();   // keep the existing plan intact; let the user resubmit
+    chatEvent('warn', res.reply || 'I couldn\u2019t redraft just now \u2014 your plan is unchanged. Try submitting your comments again.');
+    busy = false; setComposer(true);
+    return;
+  }
+
+  history.push({ role:'assistant', content: stripHtml(res.reply) });
+  if (res.plan){ plan = res.plan; window.PLAN.update(plan, persona); flagBlockedCaps(); }
+  addMsg('assistant', `<p>${res.reply || 'Reworked the plan around your notes — the changed sections are live on the right.'}</p>`);
   busy = false; setComposer(true);
+}
+function slimPlan(p){
+  return { name:p.name, summary:p.summary, agent:p.agent, trigger:p.trigger,
+    steps:p.steps.map(s => ({ title:s.title, detail:s.detail, tool:s.tool })),
+    guardrails:p.guardrails, wontdo:p.wontdo };
 }
 
 /* ---------------- TEST stage ---------------- */
@@ -195,14 +237,14 @@ async function handleApprove(){
   busy = true; setComposer(false);
   window.PLAN.lock();          // keep the plan open & visible, just stop editing
   addMsg('user', `Looks right — build it.`);
-  typing(); await wait(480); untype();
-  addMsg('assistant', `<p>Building it now. I'll run the agent against <b>sandboxed copies</b> of your systems — every action is tested and rolled back, so nothing touches production. Here's what I checked, with the details one tap away:</p>`);
+  typing(); await wait(420); untype();
+  addMsg('assistant', `<p>Building it now. I'll dry-run the agent against the <b>live fleet</b> — every action is simulated and rolled back, so nothing sticks. Here's what I checked, with the details one tap away:</p>`);
   stage = 'test'; renderStages();
-  window.TEST.run($('#msgs'), plan, persona, handleTested);
+  window.TEST.run($('#msgs'), plan, persona, ctx, handleTested);
 }
 async function handleTested(){
-  await wait(260);
-  addMsg('assistant', `<p>Everything passed — the agent recovered the route, updated the driver, and posted the handoff to <code>#ground-ops</code>, all reversibly. <b>Nothing touched production.</b></p><p>One last step: confirm what it's allowed to write for real.</p>`);
+  await wait(240);
+  addMsg('assistant', `<p>Everything passed — the agent fired on the right conditions and took its action reversibly. <b>Nothing touched the live fleet.</b></p><p>One last step: confirm what it's allowed to do for real.</p>`);
   stage = 'deploy'; renderStages();
   planMode(false);
   renderGate();
@@ -222,8 +264,8 @@ function renderGate(){
     `<div class="gate-wrap">
        <div class="gate-head">
          <div class="gk">Final gate</div>
-         <h1>Confirm what ${esc(plan.name)} can write</h1>
-         <p>Reading is always allowed. These are the <b>writes</b> the agent will make into systems of record once live. The platform enforces this for you — you can't ship a write you're not cleared for.</p>
+         <h1>Confirm what ${esc(plan.name)} can do</h1>
+         <p>Reading telemetry is always allowed. These are the <b>actions</b> the agent will take on the live fleet once deployed. The platform enforces this for you — you can't ship an action your role isn't cleared for.</p>
        </div>
        <div class="gate-card" id="gateCard"></div>
      </div>`;
@@ -234,7 +276,7 @@ function renderGate(){
     row.dataset.tool = t.tool;
     row.innerHTML =
       `<div class="gate-ic">${T.icon}</div>
-       <div class="gate-info"><b>${esc(T.label)}</b><span>${t.access === 'write' ? gateDesc(t.tool) : T.desc}</span></div>
+       <div class="gate-info"><b>${esc(T.label)}</b><span>${esc(T.desc)}</span></div>
        <div class="gate-state">${gateState(t)}</div>`;
     card.appendChild(row);
   });
@@ -243,22 +285,17 @@ function renderGate(){
   const foot = el('div','gate-foot ' + (blocked.length ? 'blocked' : 'ready'));
   if (blocked.length){
     foot.innerHTML =
-      `<div class="gf-txt">${ICONS.lock}<span><b style="font-weight:700">Deploy is blocked.</b> ${esc(blocked.map(b=>b.tool).join(', '))} ${blocked.length>1?'writes':'write'} need a Platform admin's approval for <b>${esc(persona.name)}</b>.</span></div>
+      `<div class="gf-txt">${ICONS.lock}<span><b style="font-weight:700">Deploy is blocked.</b> ${esc(blocked.map(b=>TOOLS[b.tool].label).join(', '))} need${blocked.length>1?'':'s'} a Platform admin's approval for <b>${esc(persona.name)}</b>.</span></div>
        <button class="btn btn-accent" id="reqApproval">Request approval</button>`;
   } else {
     foot.innerHTML =
-      `<div class="gf-txt">${ICONS.shield}<span>All writes are cleared. The agent deploys with a scoped identity, full audit, and 30-minute rollback.</span></div>
+      `<div class="gf-txt">${ICONS.shield}<span>All actions are cleared. The agent deploys with a scoped identity, full audit, and 30-minute rollback.</span></div>
        <button class="btn btn-ok" id="deployBtn">${ICONS.check}Deploy agent</button>`;
   }
   card.appendChild(foot);
 
   const rb = $('#reqApproval'); if (rb) rb.onclick = () => requestApproval(blocked);
   const db = $('#deployBtn'); if (db) db.onclick = deploy;
-}
-function gateDesc(tool){
-  if (tool === 'salesforce') return 'Reassign route · update driver status (system of record)';
-  if (tool === 'slack') return 'Post the handoff to #ground-ops';
-  return TOOLS[tool].desc;
 }
 function gateState(t){
   if (t.access !== 'write') return `<span class="perm ok">${ICONS.check}Read</span>`;
@@ -270,15 +307,15 @@ async function requestApproval(blocked){
   if (approving) return; approving = true;
   const btn = $('#reqApproval');
   if (btn){ btn.disabled = true; btn.innerHTML = `<span class="spin-inline"></span>Waiting on admin…`; }
-  // flip blocked rows to pending
   blocked.forEach(b => {
     const row = document.querySelector(`.gate-row[data-tool="${b.tool}"] .gate-state`);
     if (row) row.innerHTML = `<span class="perm warn"><span class="approval-spin"></span>Pending</span>`;
   });
-  chatEvent('warn', `Approval requested from <b>Platform admin</b> (Dana K.) for ${esc(blocked.map(b=>b.tool).join(', '))} write.`);
-  await wait(2600);
+  const labels = blocked.map(b => TOOLS[b.tool].label).join(', ');
+  chatEvent('warn', `Approval requested from <b>Platform admin</b> (Dana K.) for ${esc(labels)}.`);
+  await wait(2400);
   blocked.forEach(b => grant(persona.id, b.tool));
-  chatEvent('ok', `<b>Dana K.</b> approved <b>${esc(blocked.map(b=>b.tool).join(', '))}</b> write for this agent. Scope granted for ${esc(persona.name)}.`);
+  chatEvent('ok', `<b>Dana K.</b> approved <b>${esc(labels)}</b> for this agent. Scope granted for ${esc(persona.name)}.`);
   approving = false;
   renderGate();
 }
@@ -292,7 +329,7 @@ async function deploy(){
   try {
     const res = await fetch('/api/builder/deploy', {
       method:'POST', headers:{ 'Content-Type':'application/json' },
-      body: JSON.stringify({ plan, personaId: persona.id, writes }),
+      body: JSON.stringify({ plan, personaId: persona.id, writes, conversationId: editingConversationId || undefined }),
     });
     if (res.ok){
       const data = await res.json();
@@ -300,29 +337,33 @@ async function deploy(){
     }
   } catch (e) { /* the sim wiring degrades gracefully — still show the deployed card */ }
   if (!deployResult) await wait(900);   // keep the deploy beat if the API was unavailable
+  const wasEditing = !!editingConversationId;
+  if (deployResult && deployResult.conversationId) editingConversationId = deployResult.conversationId;
+  if (deployResult && deployResult.agentDbId) editingAgentDbId = deployResult.agentDbId;
   stage = 'live'; renderStages();
-  renderDeployed();
-  addMsg('assistant', `<p><b>${esc(plan.name)}</b> is live in the fleet and watching <code>route_database</code>. The next time a route slips, it'll act and post the handoff to <code>#ground-ops</code> — with a 90-second window for a human to override.</p><p>You can watch it work in the <b>Fleet sim</b>.</p>`);
+  renderDeployed(wasEditing);
+  const trig = deployResult && deployResult.triggerSummary ? deployResult.triggerSummary : plan.summary;
+  const verb = wasEditing ? 'updated and re-deployed' : 'live';
+  addMsg('assistant', `<p><b>${esc(plan.name)}</b> is ${verb} in the fleet — ${esc(trig)}. It runs with a 90-second window for a human to override, and you can roll back any action for 30 minutes.</p><p>You can watch it work in the <b>Fleet sim</b>.</p>`);
 }
 
-function renderDeployed(){
+function renderDeployed(wasEditing){
   const tools = planTools(plan, persona.id);
-  const writeList = tools.filter(t => t.access === 'write').map(t => `<code>${esc(t.tool)}</code>`).join(' ');
-  // Prefer the server's authoritative owner + trigger; fall back to the local persona.
+  const writeList = tools.filter(t => t.access === 'write').map(t => `<code>${esc(TOOLS[t.tool].label)}</code>`).join(' ');
   const ownerName = deployResult && deployResult.ownerName ? deployResult.ownerName : persona.name;
   const ownerRole = deployResult && deployResult.ownerRole ? deployResult.ownerRole : persona.role;
-  const triggerTxt = deployResult && deployResult.triggerSummary ? deployResult.triggerSummary : 'Route ETA slips &gt;20 min';
+  const triggerTxt = deployResult && deployResult.triggerSummary ? deployResult.triggerSummary : (plan.trigger && plan.trigger.text) || plan.summary;
   const w = $('#workInner');
   w.innerHTML =
     `<div class="deployed">
        <div class="dp-badge">${ICONS.check}</div>
-       <h1>${esc(plan.name)} is live</h1>
-       <p>Deployed with a scoped identity, full audit trail, and one-tap rollback. You never had to wire up any of it.</p>
+       <h1>${esc(plan.name)} ${wasEditing ? 'updated' : 'is live'}</h1>
+       <p>${wasEditing ? 'Your changes are live on the same agent — same identity, same audit trail.' : 'Deployed with a scoped identity, full audit trail, and one-tap rollback. You never had to wire up any of it.'}</p>
        <div class="deployed-card">
          <div class="dc-row"><span class="k">Agent</span><span class="v">${esc(plan.name)} · <code>${esc(agentId)}</code></span></div>
          <div class="dc-row"><span class="k">Owner</span><span class="v"><span class="persona-av" style="background:${persona.color};width:20px;height:20px;font-size:10px">${persona.initials}</span>${esc(ownerName)} · ${esc(ownerRole)}</span></div>
-         <div class="dc-row"><span class="k">Trigger</span><span class="v" style="font-weight:500">${triggerTxt}</span></div>
-         <div class="dc-row"><span class="k">Writes to</span><span class="v">${writeList || '<code>—</code>'}</span></div>
+         <div class="dc-row"><span class="k">Trigger</span><span class="v" style="font-weight:500">${esc(triggerTxt)}</span></div>
+         <div class="dc-row"><span class="k">Acts on</span><span class="v">${writeList || '<code>read-only</code>'}</span></div>
          <div class="dc-row"><span class="k">Safeguards</span><span class="v" style="font-weight:500">Audit log · 30-min rollback · 90s override</span></div>
          <div class="dc-row"><span class="k">Status</span><span class="v"><span class="live-dot"></span>Live</span></div>
        </div>
@@ -335,7 +376,8 @@ function renderDeployed(){
 }
 
 function resetAll(){
-  stage = 'seed'; plan = null; deployResult = null; agentId = 'AGT-' + Math.floor(2200 + Math.random()*700);
+  stage = 'seed'; plan = null; deployResult = null; history = []; agentId = 'AGT-' + Math.floor(2200 + Math.random()*700);
+  editingConversationId = null; editingAgentDbId = null;
   renderStages();
   $('#msgs').innerHTML = '';
   renderSeedHero();
@@ -358,22 +400,70 @@ function setComposer(on){
 
 /* ---------------- intro ---------------- */
 function introChat(){
+  const live = ctx && ctx.laneCount ? ` I can see <b>${ctx.laneCount} routes</b> running live right now.` : '';
   addMsg('assistant',
-    `<p>Hi ${esc(persona.name)} — I'll help you build an agent that takes action on your routes.</p>
-     <p>Tell me what you want it to do, or start from one of these:</p>`);
+    `<p>Hi ${esc(persona.name)} — I'll help you build an agent that takes action on your routes.${live}</p>
+     <p>Tell me what you want it to do — flag slow routes, message customers, take dispatch action, or stress-test the fleet — or start from one of these:</p>`);
   renderSeedChips();
 }
 
-/* ---------------- init ---------------- */
-function init(){
+/* ---------------- edit mode (re-open a deployed agent) ---------------- */
+async function enterEditMode(id){
+  let data = null;
+  try {
+    const res = await fetch('/api/builder/agent?id=' + encodeURIComponent(id), { cache:'no-store' });
+    if (res.ok) data = await res.json();
+  } catch (e) { data = null; }
+  if (!data || !data.plan) return false;
+
+  persona = PBY[data.personaId] || persona;
+  plan = normalize(data.plan);
+  editingConversationId = data.conversationId;
+  editingAgentDbId = data.agentDbId;
+
+  // Seed the chat history so further edits stay grounded in the existing agent.
+  history = [
+    { role:'user', content:`I'm editing an existing agent named "${data.name}". Current plan: ${JSON.stringify(slimPlan(plan))}. Help me modify it.` },
+    { role:'assistant', content:`Loaded "${data.name}". Tell me what to change.` },
+  ];
+
+  stage = 'plan';
   renderStages();
   renderPersonaChip();
-  renderSeedHero();
-  introChat();
+  addMsg('assistant',
+    `<p>Re-opened <b>${esc(data.name)}</b> — its current plan is on the right.</p>
+     <p><b>Highlight any line to comment</b>, or tell me what to change. When it's right, we'll re-test and redeploy onto the same agent.</p>`);
+  window.PLAN.mount($('#workInner'), plan, persona, { onApprove: handleApprove, onSubmitFeedback: handleSubmitFeedback });
+  planMode(true);
+  flagBlockedCaps();
+  return true;
+}
+
+/* ---------------- init ---------------- */
+async function loadContext(){
+  try {
+    const res = await fetch('/api/builder/context', { cache:'no-store' });
+    if (res.ok) ctx = await res.json();
+  } catch (e) { ctx = null; }
+}
+async function init(){
+  const editId = new URLSearchParams(location.search).get('agent');
+  renderStages();
+  renderPersonaChip();
   const ta = $('#composer'), btn = $('#send');
   btn.onclick = () => { submitText(ta.value); ta.value=''; ta.style.height='auto'; };
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); submitText(ta.value); ta.value=''; ta.style.height='auto'; } });
   ta.addEventListener('input', () => { ta.style.height='auto'; ta.style.height = Math.min(140, ta.scrollHeight)+'px'; });
+
+  await loadContext();
+
+  // Re-open a deployed agent for editing when ?agent=<id> is present.
+  if (editId && await enterEditMode(editId)) { setComposer(true); return; }
+
+  // Fresh build (no agent param, or the fetch failed).
+  renderSeedHero();
+  introChat();
+  if (ctx && ctx.laneCount && stage === 'seed') renderSeedHero();
 }
 document.addEventListener('DOMContentLoaded', init);
 })();

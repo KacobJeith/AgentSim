@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { ensureRuntimeStarted } from "@/lib/runtime/boot";
 import { listAgents } from "@/lib/api/agents";
 import { requireAuthContext } from "@/lib/auth/context";
-import { setAgentEnabled, decommissionAgent } from "@/lib/runtime/registry";
+import { setAgentEnabled, decommissionAgent, deleteAgent } from "@/lib/runtime/registry";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +23,7 @@ const postSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sim_chat") }),
   z.object({ action: z.literal("toggle"), agentId: z.string(), enabled: z.boolean() }),
   z.object({ action: z.literal("decommission"), agentId: z.string() }),
+  z.object({ action: z.literal("delete"), agentId: z.string() }),
 ]);
 
 export async function POST(req: Request) {
@@ -45,6 +46,10 @@ export async function POST(req: Request) {
   }
   if (body.action === "toggle") {
     await setAgentEnabled(body.agentId, body.enabled);
+    return NextResponse.json({ ok: true });
+  }
+  if (body.action === "delete") {
+    await deleteAgent(body.agentId);
     return NextResponse.json({ ok: true });
   }
   // decommission
